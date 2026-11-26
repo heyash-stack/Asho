@@ -1,0 +1,61 @@
+import React from 'react';
+import { AppProvider, useApp } from './context/AppContext';
+import { TopBar } from './components/TopBar';
+import { BottomNav } from './components/BottomNav';
+import { VillageSelectorModal } from './components/VillageSelectorModal';
+import { FloatingCartBar } from './components/FloatingCartBar';
+import { OrderTrackerModal } from './components/OrderTrackerModal';
+import { TwoStepVerificationModal } from './components/TwoStepVerificationModal';
+import { HomeScreen } from './screens/HomeScreen';
+import { CategoriesScreen } from './screens/CategoriesScreen';
+import { PhotoOrderScreen } from './screens/PhotoOrderScreen';
+import { CartCheckoutScreen } from './screens/CartCheckoutScreen';
+import { AccountScreen } from './screens/AccountScreen';
+
+const AppShell: React.FC = () => {
+  const { activeTab, toast } = useApp();
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex justify-center">
+      {/* Mobile-First App Shell (Full-width on mobile, centered app container on desktop) */}
+      <div className="w-full max-w-[460px] min-h-screen bg-[#f6f8fa] shadow-[0_0_50px_rgba(15,23,42,0.08)] relative flex flex-col">
+        <TopBar />
+
+        <main className="flex-1">
+          {activeTab === 'home' && <HomeScreen />}
+          {activeTab === 'categories' && <CategoriesScreen />}
+          {activeTab === 'photo' && <PhotoOrderScreen />}
+          {activeTab === 'cart' && <CartCheckoutScreen />}
+          {activeTab === 'account' && <AccountScreen />}
+        </main>
+
+        <FloatingCartBar />
+        <BottomNav />
+
+        {/* Modals */}
+        <VillageSelectorModal />
+        <OrderTrackerModal />
+        <TwoStepVerificationModal />
+
+        {/* Toast Notification */}
+        {toast && (
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[420px] pointer-events-none">
+            <div className="bg-slate-900 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-xl text-center border border-white/10">
+              {toast}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export function App() {
+  return (
+    <AppProvider>
+      <AppShell />
+    </AppProvider>
+  );
+}
+
+export default App;
