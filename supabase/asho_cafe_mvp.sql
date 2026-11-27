@@ -321,8 +321,8 @@ INSERT INTO public.stores (
 ) VALUES (
   'cafe-asho-main',
   'cafe',
-  'Asho Town Cafe',
-  'अशो टाउन कैफ़े',
+  'ChahaChillum Cafe',
+  'चाहाचिलम कैफ़े',
   'Ramesh Pant',
   'cafe@asho.in',
   '1234',
