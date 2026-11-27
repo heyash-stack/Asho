@@ -1,51 +1,67 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  Camera,
   ChevronRight,
   Clock,
+  Coffee,
+  Lock,
   MapPin,
   PackageCheck,
-  ShieldCheck,
   Sparkles,
   Star,
-  Store,
-  Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CATEGORIES } from '../data/catalog';
-import { t } from '../data/translations';
 import { ProductCard } from '../components/ProductCard';
+
+const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
+  pending: { en: 'Pending Confirmation', hi: 'कन्फर्मेशन बाकी' },
+  accepted: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
+  preparing: { en: 'Preparing Fresh', hi: 'तैयार हो रहा है' },
+  out_for_delivery: { en: 'Out for Delivery', hi: 'डिलीवरी के लिए निकला' },
+  delivered: { en: 'Delivered', hi: 'डिलीवर हो गया' },
+  cancelled: { en: 'Cancelled', hi: 'रद्द हुआ' },
+};
+
+const LOCKED_CATEGORIES = [
+  {
+    id: 'grocery',
+    name: { en: 'Grocery', hi: 'किराना / ग्रोसरी' },
+    subtitle: { en: 'Daily essentials & ration', hi: 'रोज़मर्रा व राशन' },
+    emoji: '🛒',
+  },
+  {
+    id: 'pharmacy',
+    name: { en: 'Medicine / Pharmacy', hi: 'दवाई / फार्मेसी' },
+    subtitle: { en: 'Healthcare & urgent meds', hi: 'दवाइयाँ व स्वास्थ्य' },
+    emoji: '💊',
+  },
+  {
+    id: 'clothing',
+    name: { en: 'Clothing', hi: 'कपड़े / फैशन' },
+    subtitle: { en: 'Local garments & wear', hi: 'लोकल गारमेंट्स' },
+    emoji: '👕',
+  },
+];
 
 export const HomeScreen: React.FC = () => {
   const {
     lang,
+    activeCafeStore,
     products,
-    getMappedStoreFor,
-    getMappedStoresList,
-    getDistanceForStore,
-    selectedVillageId,
     currentVillage,
-    openCategory,
-    setActiveTab,
     orders,
     setActiveTrackerOrderId,
   } = useApp();
 
-  const mappedStores = getMappedStoresList(selectedVillageId);
-  const bestsellers = products.filter((p) => p.inStock !== false && p.isBestseller);
-  const activeOrder = orders.find((o) => o.stage !== 'delivered');
-
-  const stageLabels = {
-    placed: t('stagePlaced', lang),
-    packed: t('stagePacked', lang),
-    out_for_delivery: t('stageOut', lang),
-    delivered: t('stageDelivered', lang),
-  };
+  const availableProducts = products.filter((p) => p.inStock !== false);
+  const activeOrder = orders.find(
+    (o) => o.status !== 'delivered' && o.status !== 'cancelled'
+  );
 
   return (
     <div className="px-3.5 pt-3 pb-28 space-y-5">
-      {/* Active Order Live Strip */}
+      {/* Live Active Order Banner */}
       {activeOrder && (
         <button
           type="button"
@@ -58,13 +74,11 @@ export const HomeScreen: React.FC = () => {
               <PackageCheck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
-                  {lang === 'hi' ? 'लाइव ऑर्डर' : 'LIVE ORDER'} • {activeOrder.id}
-                </span>
-              </div>
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                {lang === 'hi' ? 'लाइव ऑर्डर' : 'LIVE ORDER'} • {activeOrder.id}
+              </p>
               <p className="text-sm font-extrabold truncate">
-                {stageLabels[activeOrder.stage]}
+                {STATUS_LABELS[activeOrder.status]?.[lang] ?? activeOrder.status}
               </p>
               <p className="text-[11px] text-slate-300 truncate">
                 {activeOrder.etaRange} • {activeOrder.villageName[lang]}
@@ -78,226 +92,172 @@ export const HomeScreen: React.FC = () => {
         </button>
       )}
 
-      {/* Highlighted "Order via Photo (Parchi / Prescription)" Banner */}
+      {/* Minimal Cafe-First Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 text-white p-4 shadow-lg shadow-emerald-700/20">
         <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/10 pointer-events-none" />
         <div className="absolute right-6 -bottom-10 w-28 h-28 rounded-full bg-amber-400/20 pointer-events-none" />
 
         <div className="relative z-10">
-          <div className="inline-flex items-center gap-1.5 bg-amber-400 text-slate-950 text-[10px] font-extrabold px-2.5 py-1 rounded-full tracking-wide shadow-xs">
-            <Sparkles className="w-3 h-3" />
-            <span>{t('photoBannerBadge', lang)}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 bg-amber-400 text-slate-950 text-[10px] font-extrabold px-2.5 py-1 rounded-full tracking-wide">
+              <Sparkles className="w-3 h-3" />
+              <span>{lang === 'hi' ? 'अशो कैफ़े लाइव है' : 'ASHO CAFE IS LIVE'}</span>
+            </span>
+            <span
+              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
+                activeCafeStore.isOpen
+                  ? 'bg-white/20 text-white'
+                  : 'bg-rose-500 text-white'
+              }`}
+            >
+              {activeCafeStore.isOpen
+                ? lang === 'hi'
+                  ? '● खुला है'
+                  : '● OPEN NOW'
+                : lang === 'hi'
+                ? '● अभी बंद है'
+                : '● CLOSED'}
+            </span>
           </div>
 
-          <h1 className="text-lg font-extrabold leading-snug mt-2.5 pr-4">
-            {t('photoBannerTitle', lang)}
+          <h1 className="text-xl font-extrabold leading-snug mt-2.5">
+            {activeCafeStore.name[lang]}
           </h1>
-          <p className="text-xs text-emerald-50/95 mt-1 leading-relaxed max-w-[92%]">
-            {t('photoBannerDesc', lang)}
+          <p className="text-xs text-emerald-50/95 mt-1 leading-relaxed">
+            {lang === 'hi'
+              ? 'गरमा-गरम चाय, कॉफ़ी, मोमोज़, बर्गर और मैगी — सीधे आपके गाँव तक तेज़ डिलीवरी।'
+              : 'Hot Chai, Coffee, Momos, Burgers, Maggi & Cold Drinks — delivered fresh to your doorstep.'}
           </p>
 
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('photo')}
+          <div className="mt-3 flex items-center gap-3 text-[11px] font-bold text-emerald-100">
+            <span className="inline-flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-amber-300" />
+              {currentVillage.etaRange}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-amber-300" />
+              {currentVillage.name[lang]}
+            </span>
+            <span className="inline-flex items-center gap-0.5">
+              <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+              {activeCafeStore.rating}
+            </span>
+          </div>
+
+          <div className="mt-3.5">
+            <Link
+              to="/menu"
               className="inline-flex items-center gap-2 bg-white text-emerald-800 hover:bg-amber-50 active:scale-[0.98] font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-md transition"
             >
-              <Camera className="w-4 h-4 text-emerald-600" />
-              <span>{t('photoBannerCta', lang)}</span>
+              <Coffee className="w-4 h-4 text-emerald-600" />
+              <span>{lang === 'hi' ? 'कैफ़े मेन्यू देखें' : 'Explore Cafe Menu'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-
-            <span className="text-[11px] font-semibold text-emerald-100 inline-flex items-center gap-1">
-              <Zap className="w-3.5 h-3.5 text-amber-300" />
-              {lang === 'hi' ? 'दवाई व किराना दोनों' : 'Kirana & Urgent Rx'}
-            </span>
+            </Link>
           </div>
         </div>
       </section>
 
-      {/* 4 Bold Category Cards */}
+      {/* Cafe Closed Notice */}
+      {!activeCafeStore.isOpen && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-3 text-xs font-bold text-rose-800">
+          {lang === 'hi'
+            ? '🔴 अशो कैफ़े अभी अस्थायी रूप से बंद है। कृपया कुछ देर बाद ऑर्डर करें।'
+            : '🔴 Asho Cafe is currently closed for orders. Menu is view-only until the store reopens.'}
+        </div>
+      )}
+
+      {/* Categories Section — Cafe Active Only, Others Locked "Coming Soon" */}
       <section>
         <div className="flex items-center justify-between mb-2.5">
           <h2 className="text-[15px] font-extrabold text-slate-900">
-            {t('shopByCategory', lang)}
+            {lang === 'hi' ? 'कैटेगरी' : 'Categories'}
           </h2>
-          <button
-            type="button"
-            onClick={() => openCategory('all')}
-            className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-0.5"
-          >
-            {t('viewAll', lang)}
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+          <span className="text-[11px] font-bold text-emerald-700">
+            {lang === 'hi' ? 'कैफ़े चालू है' : 'Cafe Active'}
+          </span>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          {CATEGORIES.map((cat) => {
-            const store = getMappedStoreFor(selectedVillageId, cat.id);
-            const dist = getDistanceForStore(store, selectedVillageId);
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => openCategory(cat.id)}
-                className={`relative text-left rounded-2xl p-3.5 bg-gradient-to-br ${cat.gradient} border ${cat.borderTint} hover:shadow-md active:scale-[0.98] transition flex flex-col justify-between min-h-[146px]`}
-              >
-                {cat.urgentBadge && (
-                  <span className="absolute top-2.5 right-2.5 bg-rose-600 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full tracking-wide shadow-xs">
-                    {cat.urgentBadge[lang]}
-                  </span>
-                )}
-
-                <div className="w-11 h-11 rounded-2xl bg-white/90 shadow-xs flex items-center justify-center text-2xl mb-2">
-                  {cat.emoji}
-                </div>
-
-                <div>
-                  <h3 className={`text-[13px] font-extrabold leading-tight ${cat.accentText}`}>
-                    {cat.name[lang]}
-                  </h3>
-                  <p className="text-[11px] text-slate-600 font-medium mt-0.5 line-clamp-1">
-                    {cat.subtitle[lang]}
-                  </p>
-
-                  <div className="mt-2 pt-1.5 border-t border-black/5 flex items-center justify-between text-[10px] font-bold text-slate-700">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-2.5 h-2.5 text-emerald-700" />
-                      {store.etaMins}
-                    </span>
-                    <span className="text-slate-500">{dist}</span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Mapped Nearest Local Stores (Village-Wise Store Routing Highlight) */}
-      <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <div>
-            <h2 className="text-[15px] font-extrabold text-slate-900">
-              {t('mappedStoresTitle', lang)}
-            </h2>
-            <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1 mt-0.5">
-              <MapPin className="w-3 h-3 text-emerald-600" />
-              {currentVillage.name[lang]} • {currentVillage.hubName[lang]}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-3.5 px-3.5">
-          {mappedStores.map((store) => {
-            const cat = CATEGORIES.find((c) => c.id === store.category)!;
-            const dist = getDistanceForStore(store, selectedVillageId);
-            return (
-              <button
-                key={store.id}
-                type="button"
-                onClick={() => openCategory(store.category)}
-                className="w-[235px] shrink-0 text-left bg-white rounded-2xl border border-slate-200 p-3 shadow-xs hover:border-emerald-400 transition"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-lg shrink-0">
-                      {cat.emoji}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-slate-900 truncate">
-                        {store.name[lang]}
-                      </p>
-                      <p className="text-[10px] text-slate-500 truncate">{store.address[lang]}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-2.5 flex items-center justify-between text-[10px] font-bold">
-                  <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                    <Clock className="w-2.5 h-2.5" />
-                    {store.etaMins}
-                  </span>
-                  <span className="text-slate-600">
-                    {dist} {t('away', lang)}
-                  </span>
-                  <span className="inline-flex items-center gap-0.5 text-amber-600">
-                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
-                    {store.rating}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Bestsellers & Daily Essentials */}
-      <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-[15px] font-extrabold text-slate-900">
-            {t('bestsellersTitle', lang)}
-          </h2>
-          <button
-            type="button"
-            onClick={() => openCategory('all')}
-            className="text-xs font-bold text-emerald-700 flex items-center gap-0.5"
+          {/* ONLY Active Clickable Category: CAFE */}
+          <Link
+            to="/menu"
+            className="relative text-left rounded-2xl p-3.5 bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100/90 border-2 border-amber-400 shadow-sm hover:shadow-md active:scale-[0.98] transition flex flex-col justify-between min-h-[144px]"
           >
-            {t('viewAll', lang)}
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
+            <span className="absolute top-2.5 right-2.5 bg-emerald-600 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full tracking-wide">
+              {lang === 'hi' ? 'लाइव' : 'OPEN'}
+            </span>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          {bestsellers.map((prod) => (
-            <ProductCard key={prod.id} product={prod} />
+            <div className="w-11 h-11 rounded-2xl bg-white shadow-xs flex items-center justify-center text-2xl mb-2">
+              ☕
+            </div>
+
+            <div>
+              <h3 className="text-sm font-extrabold text-amber-950 leading-tight">
+                {lang === 'hi' ? 'कैफ़े (Cafe)' : 'Cafe'}
+              </h3>
+              <p className="text-[11px] text-amber-900/80 font-medium mt-0.5">
+                {lang === 'hi'
+                  ? 'चाय, कॉफ़ी, मोमोज़, बर्गर, मैगी'
+                  : 'Chai, Coffee, Momos, Burger'}
+              </p>
+              <div className="mt-2 pt-1.5 border-t border-amber-900/10 flex items-center justify-between text-[10px] font-extrabold text-emerald-800">
+                <span>{availableProducts.length} items</span>
+                <span>{currentVillage.etaRange}</span>
+              </div>
+            </div>
+          </Link>
+
+          {/* Locked Categories: Grocery, Medicine/Pharmacy, Clothing */}
+          {LOCKED_CATEGORIES.map((cat) => (
+            <div
+              key={cat.id}
+              aria-disabled="true"
+              className="relative rounded-2xl p-3.5 bg-slate-100/90 border border-slate-200 flex flex-col justify-between min-h-[144px] opacity-75 select-none cursor-not-allowed"
+            >
+              <span className="absolute top-2.5 right-2.5 bg-slate-800 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full tracking-wide inline-flex items-center gap-1">
+                <Lock className="w-2.5 h-2.5" />
+                <span>{lang === 'hi' ? 'जल्द आ रहा है' : 'Coming Soon'}</span>
+              </span>
+
+              <div className="w-11 h-11 rounded-2xl bg-white/70 flex items-center justify-center text-2xl grayscale mb-2">
+                {cat.emoji}
+              </div>
+
+              <div>
+                <h3 className="text-[13px] font-extrabold text-slate-600 leading-tight">
+                  {cat.name[lang]}
+                </h3>
+                <p className="text-[11px] text-slate-500 font-medium mt-0.5 line-clamp-1">
+                  {cat.subtitle[lang]}
+                </p>
+                <div className="mt-2 pt-1.5 border-t border-slate-200/80 text-[10px] font-bold text-slate-400">
+                  {lang === 'hi' ? 'लॉक्ड • जल्द शुरू होगा' : 'Locked • Launching soon'}
+                </div>
+              </div>
+            </div>
           ))}
         </div>
       </section>
 
-      {/* Trust & Partner Onboarding Strip */}
-      <section className="rounded-2xl bg-slate-900 text-white p-4 space-y-3">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-            <Store className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-extrabold">
-              {lang === 'hi'
-                ? 'क्या आपकी दुकान है या बाइक/साइकिल है?'
-                : 'Own a Local Shop or Have a Bike / Cycle?'}
-            </h3>
-            <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-              {lang === 'hi'
-                ? 'अशो से जुड़कर अपने गाँव में रोज़ कमाई करें — ज़ीरो जॉइनिंग फीस।'
-                : 'Partner with Asho to grow local orders or earn daily as a village delivery rider.'}
-            </p>
-          </div>
+      {/* Popular Cafe Menu Items */}
+      <section>
+        <div className="flex items-center justify-between mb-2.5">
+          <h2 className="text-[15px] font-extrabold text-slate-900">
+            {lang === 'hi' ? 'कैफ़े मेन्यू' : 'Cafe Menu'}
+          </h2>
+          <Link
+            to="/menu"
+            className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-0.5"
+          >
+            {lang === 'hi' ? 'सभी देखें' : 'See All'}
+            <ChevronRight className="w-3.5 h-3.5" />
+          </Link>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('account')}
-            className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition"
-          >
-            {t('registerShopTab', lang)}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('account')}
-            className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-extrabold transition"
-          >
-            {t('joinDeliveryTab', lang)}
-          </button>
-        </div>
-
-        <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
-          <span className="inline-flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            {lang === 'hi' ? '100% असली लोकल दुकानें' : '100% Verified Local Shops'}
-          </span>
-          <span>COD + UPI</span>
+        <div className="grid grid-cols-2 gap-2.5">
+          {availableProducts.map((prod) => (
+            <ProductCard key={prod.id} product={prod} />
+          ))}
         </div>
       </section>
     </div>

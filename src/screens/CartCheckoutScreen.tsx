@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  AlertTriangle,
   Check,
   Clock,
+  Coffee,
   Copy,
   ExternalLink,
   Eye,
@@ -13,12 +16,11 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
-  Store,
   Truck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
-import { Order, PaymentMode, PaymentStatus, Product, Store as StoreType } from '../types';
+import { CustomerProfile, Order, PaymentMode, PaymentStatus, Product } from '../types';
 import { t } from '../data/translations';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import {
@@ -32,10 +34,10 @@ export const CartCheckoutScreen: React.FC = () => {
   const {
     lang,
     locations,
+    activeCafeStore,
     products,
     getLocationById,
-    getMappedStoreFor,
-    getDistanceForStore,
+    checkCustomerDefaulter,
     selectedVillageId,
     selectVillage,
     cart,
@@ -45,7 +47,6 @@ export const CartCheckoutScreen: React.FC = () => {
     deliveryFee,
     grandTotal,
     amountForFreeDelivery,
-    openCategory,
     savedCustomer,
     placeCartOrder,
     isSubmittingOrder,
@@ -68,30 +69,47 @@ export const CartCheckoutScreen: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
+  // Live Defaulter Check State
+  const [defaulterProfile, setDefaulterProfile] = useState<CustomerProfile | null>(null);
+  const [isCheckingDefaulter, setIsCheckingDefaulter] = useState(false);
+
   const mobileUser = useMemo(() => isMobileDevice(), []);
   const village = getLocationById(selectedVillageId);
 
-  // Group cart items by the village's mapped store for transparent village-wise store routing
-  const groupedByStore = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        store: StoreType;
-        items: { product: Product; quantity: number }[];
-      }
-    >();
-
-    for (const ci of cart) {
-      const product = products.find((p) => p.id === ci.productId);
-      if (!product) continue;
-      const store = getMappedStoreFor(selectedVillageId, product.category);
-      const entry = map.get(store.id) ?? { store, items: [] };
-      entry.items.push({ product, quantity: ci.quantity });
-      map.set(store.id, entry);
+  // Check `customers` table whenever a 10-digit phone number is entered
+  useEffect(() => {
+    const clean = customerPhone.replace(/\D/g, '');
+    if (clean.length !== 10) {
+      setDefaulterProfile(null);
+      return;
     }
 
-    return Array.from(map.values());
-  }, [cart, products, getMappedStoreFor, selectedVillageId]);
+    let cancelled = false;
+    setIsCheckingDefaulter(true);
+    void checkCustomerDefaulter(clean).then((profile) => {
+      if (cancelled) return;
+      setDefaulterProfile(profile);
+      setIsCheckingDefaulter(false);
+      if (profile?.isDefaulter) {
+        setPaymentMode('upi');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customerPhone, checkCustomerDefaulter]);
+
+  const isCodBlocked = Boolean(defaulterProfile?.isDefaulter);
+
+  const cartItemsResolved = useMemo(() => {
+    return cart
+      .map((ci) => {
+        const product = products.find((p) => p.id === ci.productId);
+        return product ? { product, quantity: ci.quantity } : null;
+      })
+      .filter((x): x is { product: Product; quantity: number } => x !== null);
+  }, [cart, products]);
 
   const resolvedPaymentStatus: PaymentStatus = useMemo(() => {
     if (paymentMode === 'cod') return 'cod_pending';
@@ -100,24 +118,26 @@ export const CartCheckoutScreen: React.FC = () => {
     return 'pending';
   }, [paymentMode, upiMarkedPaid, upiRef, upiInitiated]);
 
-  const primaryStoreName = groupedByStore[0]?.store.name.en ?? DEFAULT_UPI_PAYEE;
+  const payeeName = activeCafeStore.name.en || DEFAULT_UPI_PAYEE;
 
   const upiIntentUrl = useMemo(
     () =>
       buildUpiIntentUrl({
         upiId: DEFAULT_UPI_ID,
-        payeeName: primaryStoreName,
+        payeeName,
         amount: grandTotal,
-        note: `Asho Order - ${village.name.en}`,
+        note: `Asho Cafe - ${village.name.en}`,
       }),
-    [primaryStoreName, grandTotal, village.name.en]
+    [payeeName, grandTotal, village.name.en]
   );
 
   const draftWhatsAppPreview = useMemo(() => {
     const draftOrder: Order = {
       id: 'ASHO-NEW',
       createdAt: 'Now',
-      type: 'cart',
+      storeId: activeCafeStore.id,
+      storeName: activeCafeStore.name,
+      storePhone: activeCafeStore.phone,
       villageId: village.id,
       villageName: village.name,
       customerName: customerName.trim() || (lang === 'hi' ? 'ग्राहक' : 'Customer'),
@@ -126,29 +146,28 @@ export const CartCheckoutScreen: React.FC = () => {
       paymentMode,
       paymentStatus: resolvedPaymentStatus,
       upiRef: upiRef.trim() || undefined,
-      stage: 'placed',
+      status: 'pending',
       stageTimestamps: {},
-      items: groupedByStore.flatMap((g) =>
-        g.items.map(({ product, quantity }) => ({
-          productId: product.id,
-          name: product.name,
-          unit: product.unit,
-          price: product.price,
-          quantity,
-          category: product.category,
-          storeId: g.store.id,
-          storeName: g.store.name,
-          storePhone: g.store.phone,
-        }))
-      ),
+      items: cartItemsResolved.map(({ product, quantity }) => ({
+        productId: product.id,
+        name: product.name,
+        unit: product.unit,
+        price: product.price,
+        quantity,
+        category: product.category,
+        storeId: activeCafeStore.id,
+        storeName: activeCafeStore.name,
+        storePhone: activeCafeStore.phone,
+      })),
       subtotal: cartSubtotal,
       deliveryFee,
       total: grandTotal,
       etaRange: village.etaRange,
-      rider: village.defaultRider,
+      rider: null,
     };
     return formatWhatsAppOrderSummary(draftOrder, lang);
   }, [
+    activeCafeStore,
     village,
     customerName,
     customerPhone,
@@ -156,30 +175,31 @@ export const CartCheckoutScreen: React.FC = () => {
     paymentMode,
     resolvedPaymentStatus,
     upiRef,
-    groupedByStore,
+    cartItemsResolved,
     cartSubtotal,
     deliveryFee,
     grandTotal,
     lang,
   ]);
 
-  if (cart.length === 0) {
+  if (cartItemsResolved.length === 0) {
     return (
       <div className="px-4 py-16 text-center">
-        <div className="w-20 h-20 rounded-3xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
+        <div className="w-20 h-20 rounded-3xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4">
           <ShoppingBag className="w-9 h-9" />
         </div>
         <h1 className="text-lg font-extrabold text-slate-900">{t('emptyCartTitle', lang)}</h1>
         <p className="text-xs text-slate-500 mt-1.5 max-w-[260px] mx-auto leading-relaxed">
-          {t('emptyCartDesc', lang)}
+          {lang === 'hi'
+            ? 'अशो कैफ़े से चाय, कॉफ़ी, मोमोज़, बर्गर या मैगी जोड़ें।'
+            : 'Add fresh Chai, Coffee, Momos, Burgers or Maggi from Asho Cafe.'}
         </p>
-        <button
-          type="button"
-          onClick={() => openCategory('all')}
-          className="mt-5 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md transition"
+        <Link
+          to="/menu"
+          className="inline-block mt-5 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md transition"
         >
-          {t('startShopping', lang)}
-        </button>
+          {lang === 'hi' ? 'कैफ़े मेन्यू देखें' : 'Browse Cafe Menu'}
+        </Link>
       </div>
     );
   }
@@ -196,15 +216,22 @@ export const CartCheckoutScreen: React.FC = () => {
     });
 
     if (dispatchViaWhatsApp) {
-      const primaryStore = groupedByStore[0]?.store;
       const summary = formatWhatsAppOrderSummary(placed, lang);
-      const waPhone = primaryStore?.whatsapp ?? DEFAULT_DISPATCH_WHATSAPP;
+      const waPhone = activeCafeStore.whatsapp || DEFAULT_DISPATCH_WHATSAPP;
       window.open(buildWhatsAppUrl(waPhone, summary), '_blank', 'noopener,noreferrer');
     }
   };
 
-  const handleCheckout = (dispatchViaWhatsApp: boolean) => {
+  const handleCheckout = async (dispatchViaWhatsApp: boolean) => {
     if (isSubmittingOrder) return;
+    if (!activeCafeStore.isOpen) {
+      setError(
+        lang === 'hi'
+          ? 'कैफ़े अभी बंद है, कृपया खुलने पर ऑर्डर करें।'
+          : 'Asho Cafe is currently closed for orders.'
+      );
+      return;
+    }
     if (!customerName.trim()) {
       setError(lang === 'hi' ? 'कृपया अपना नाम लिखें।' : 'Please enter your name.');
       return;
@@ -226,6 +253,19 @@ export const CartCheckoutScreen: React.FC = () => {
       return;
     }
 
+    // Fresh server-side Defaulter check right before order submission
+    const latestProfile = await checkCustomerDefaulter(customerPhone.trim());
+    if (latestProfile?.isDefaulter) {
+      setDefaulterProfile(latestProfile);
+      if (paymentMode === 'cod') {
+        setPaymentMode('upi');
+        setError(
+          'COD disabled for this number due to past order issues; please pay via UPI.'
+        );
+        return;
+      }
+    }
+
     setError('');
     if (needsOtpForOrder(customerPhone.trim())) {
       requestTwoStepVerification({
@@ -245,10 +285,10 @@ export const CartCheckoutScreen: React.FC = () => {
     try {
       await navigator.clipboard.writeText(draftWhatsAppPreview);
       setCopied(true);
-      showToast(lang === 'hi' ? 'WhatsApp ऑर्डर कॉपी हो गया!' : 'WhatsApp order summary copied!');
+      showToast(lang === 'hi' ? 'WhatsApp ऑर्डर कॉपी हो गया!' : 'WhatsApp summary copied!');
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      showToast(lang === 'hi' ? 'कॉपी नहीं हो सका' : 'Could not copy automatically');
+      showToast('Copy failed');
     }
   };
 
@@ -262,7 +302,7 @@ export const CartCheckoutScreen: React.FC = () => {
         </span>
       </div>
 
-      {/* Free Delivery Progress Strip */}
+      {/* Free Delivery Progress */}
       <div
         className={`rounded-2xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2 ${
           amountForFreeDelivery === 0
@@ -274,86 +314,89 @@ export const CartCheckoutScreen: React.FC = () => {
         <span>
           {amountForFreeDelivery === 0
             ? lang === 'hi'
-              ? 'बधाई! इस ऑर्डर पर डिलीवरी बिल्कुल FREE है 🎉'
-              : 'Yay! FREE delivery unlocked on this order 🎉'
+              ? 'बधाई! इस ऑर्डर पर डिलीवरी FREE है 🎉'
+              : 'FREE delivery unlocked on this order 🎉'
             : t('freeDeliveryHint', lang).replace('{amount}', String(amountForFreeDelivery))}
         </span>
       </div>
 
-      {/* Items Grouped by Mapped Local Partner Store */}
-      <div className="space-y-3">
-        {groupedByStore.map(({ store, items }) => (
-          <div
-            key={store.id}
-            className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs"
+      {/* Cafe Cart Items */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+        <div className="bg-amber-50/70 px-3.5 py-2.5 border-b border-amber-200/70 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Coffee className="w-4 h-4 text-amber-700" />
+            <div>
+              <p className="text-xs font-extrabold text-slate-900">{activeCafeStore.name[lang]}</p>
+              <p className="text-[10px] text-slate-500">{activeCafeStore.address[lang]}</p>
+            </div>
+          </div>
+          <span
+            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+              activeCafeStore.isOpen
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-rose-100 text-rose-700'
+            }`}
           >
-            <div className="bg-slate-50 px-3.5 py-2.5 border-b border-slate-200/80 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+            {activeCafeStore.isOpen ? 'OPEN' : 'CLOSED'}
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-100">
+          {cartItemsResolved.map(({ product, quantity }) => (
+            <div key={product.id} className="p-3 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-xl ${product.bgTint} flex items-center justify-center text-xl shrink-0 overflow-hidden`}
+                >
+                  {product.imageUrl ? (
+                    <img
+                      src={product.imageUrl}
+                      alt={product.name.en}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    product.emoji
+                  )}
+                </div>
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-slate-900 truncate">
-                    {store.name[lang]}
+                    {product.name[lang]}
                   </p>
-                  <p className="text-[10px] text-slate-500">
-                    {getDistanceForStore(store, selectedVillageId)} {t('away', lang)} • {store.etaMins}
+                  <p className="text-[11px] text-slate-500">
+                    {product.unit[lang]} • ₹{product.price}
                   </p>
                 </div>
               </div>
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full shrink-0">
-                {lang === 'hi' ? 'मैप्ड स्टोर' : 'Mapped Store'}
-              </span>
-            </div>
 
-            <div className="divide-y divide-slate-100">
-              {items.map(({ product, quantity }) => (
-                <div key={product.id} className="p-3 flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-11 h-11 rounded-xl ${product.bgTint} flex items-center justify-center text-xl shrink-0`}
-                    >
-                      {product.emoji}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-slate-900 truncate">
-                        {product.name[lang]}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {product.unit[lang]} • ₹{product.price}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <div className="inline-flex items-center bg-emerald-600 text-white rounded-xl overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => decrementCart(product.id)}
-                        className="px-2 py-1.5 hover:bg-emerald-700"
-                        aria-label="Decrease"
-                      >
-                        <Minus className="w-3 h-3 stroke-[2.8]" />
-                      </button>
-                      <span className="px-1.5 text-xs font-extrabold min-w-[20px] text-center">
-                        {quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addToCart(product.id)}
-                        className="px-2 py-1.5 hover:bg-emerald-700"
-                        aria-label="Increase"
-                      >
-                        <Plus className="w-3 h-3 stroke-[2.8]" />
-                      </button>
-                    </div>
-                    <span className="text-xs font-extrabold text-slate-900 w-12 text-right">
-                      ₹{product.price * quantity}
-                    </span>
-                  </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="inline-flex items-center bg-emerald-600 text-white rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => decrementCart(product.id)}
+                    className="px-2 py-1.5 hover:bg-emerald-700"
+                    aria-label="Decrease"
+                  >
+                    <Minus className="w-3 h-3 stroke-[2.8]" />
+                  </button>
+                  <span className="px-1.5 text-xs font-extrabold min-w-[20px] text-center">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addToCart(product.id)}
+                    className="px-2 py-1.5 hover:bg-emerald-700"
+                    aria-label="Increase"
+                  >
+                    <Plus className="w-3 h-3 stroke-[2.8]" />
+                  </button>
                 </div>
-              ))}
+                <span className="text-xs font-extrabold text-slate-900 w-12 text-right">
+                  ₹{product.price * quantity}
+                </span>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {/* Bill Summary */}
@@ -367,7 +410,11 @@ export const CartCheckoutScreen: React.FC = () => {
           <span>
             {t('deliveryCharge', lang)} ({village.name[lang]})
           </span>
-          <span className={deliveryFee === 0 ? 'font-extrabold text-emerald-600' : 'font-bold text-slate-900'}>
+          <span
+            className={
+              deliveryFee === 0 ? 'font-extrabold text-emerald-600' : 'font-bold text-slate-900'
+            }
+          >
             {deliveryFee === 0 ? t('free', lang) : `₹${deliveryFee}`}
           </span>
         </div>
@@ -377,7 +424,7 @@ export const CartCheckoutScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Simple Checkout Form */}
+      {/* Delivery & Payment Form */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
         <h2 className="text-sm font-extrabold text-slate-900">{t('deliveryDetails', lang)}</h2>
 
@@ -407,7 +454,7 @@ export const CartCheckoutScreen: React.FC = () => {
               ) : (
                 <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full">
                   <ShieldCheck className="w-3 h-3" />
-                  {lang === 'hi' ? '2-स्टेप OTP' : '2-Step OTP'}
+                  OTP
                 </span>
               )}
             </div>
@@ -421,6 +468,23 @@ export const CartCheckoutScreen: React.FC = () => {
             />
           </div>
         </div>
+
+        {/* DEFAULTER COD BLOCK WARNING */}
+        {isCodBlocked && (
+          <div className="rounded-2xl bg-rose-50 border-2 border-rose-300 p-3 flex items-start gap-2.5 text-rose-900">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <p className="font-extrabold">
+                COD disabled for this number due to past order issues; please pay via UPI.
+              </p>
+              {defaulterProfile?.defaulterReason && (
+                <p className="text-[11px] text-rose-700 mt-0.5">
+                  Reason: {defaulterProfile.defaulterReason}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -448,33 +512,43 @@ export const CartCheckoutScreen: React.FC = () => {
             value={landmark}
             onChange={(e) => setLandmark(e.target.value)}
             placeholder={
-              lang === 'hi'
-                ? 'जैसे: पीपल के पेड़ के पास, वार्ड 4'
-                : 'e.g., Near Peepal Tree, Ward 4'
+              lang === 'hi' ? 'जैसे: मेन रोड, मंदिर के पास' : 'e.g., Near Mandir, Main Road'
             }
             className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-emerald-500"
           />
         </div>
 
-        {/* Payment Mode (COD default + UPI) */}
+        {/* Payment Mode (COD blocked if Defaulter) */}
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1.5">
-            {t('paymentMode', lang)}
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block text-xs font-bold text-slate-700">
+              {t('paymentMode', lang)}
+            </label>
+            {isCheckingDefaulter && (
+              <span className="text-[10px] font-bold text-slate-400">Checking eligibility...</span>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setPaymentMode('cod')}
+              disabled={isCodBlocked}
+              onClick={() => {
+                if (!isCodBlocked) setPaymentMode('cod');
+              }}
               className={`p-3 rounded-xl border-2 text-left transition ${
-                paymentMode === 'cod'
+                isCodBlocked
+                  ? 'border-rose-200 bg-slate-100 opacity-50 cursor-not-allowed'
+                  : paymentMode === 'cod'
                   ? 'border-emerald-600 bg-emerald-50'
                   : 'border-slate-200 bg-white'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-900">💵 {t('codTitle', lang)}</span>
-              </div>
-              <p className="text-[10px] text-slate-500 mt-0.5">{t('codDesc', lang)}</p>
+              <span className="text-xs font-extrabold text-slate-900">
+                💵 {t('codTitle', lang)}
+              </span>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                {isCodBlocked ? 'Disabled for this number' : t('codDesc', lang)}
+              </p>
             </button>
 
             <button
@@ -486,21 +560,22 @@ export const CartCheckoutScreen: React.FC = () => {
                   : 'border-slate-200 bg-white'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-900">📲 {t('upiTitle', lang)}</span>
-              </div>
+              <span className="text-xs font-extrabold text-slate-900">
+                📲 {t('upiTitle', lang)}
+              </span>
               <p className="text-[10px] text-slate-500 mt-0.5">{t('upiDesc', lang)}</p>
             </button>
           </div>
+
           {paymentMode === 'upi' && (
             <div className="mt-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">
-                    {lang === 'hi' ? 'डायनामिक UPI भुगतान' : 'DYNAMIC UPI PAYMENT'}
+                    DYNAMIC UPI PAYMENT
                   </p>
                   <p className="text-xs font-extrabold text-slate-900 truncate">
-                    {primaryStoreName} • ₹{grandTotal}
+                    {payeeName} • ₹{grandTotal}
                   </p>
                 </div>
                 <button
@@ -509,7 +584,7 @@ export const CartCheckoutScreen: React.FC = () => {
                     try {
                       await navigator.clipboard.writeText(DEFAULT_UPI_ID);
                       setCopiedUpi(true);
-                      showToast(lang === 'hi' ? 'UPI ID कॉपी हो गई!' : 'UPI ID copied!');
+                      showToast('UPI ID copied!');
                       setTimeout(() => setCopiedUpi(false), 2000);
                     } catch {
                       showToast(DEFAULT_UPI_ID);
@@ -522,7 +597,6 @@ export const CartCheckoutScreen: React.FC = () => {
                 </button>
               </div>
 
-              {/* Mobile: Direct 1-Tap UPI Intent Link */}
               {mobileUser ? (
                 <div className="space-y-2">
                   <a
@@ -531,49 +605,26 @@ export const CartCheckoutScreen: React.FC = () => {
                     className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-sm transition"
                   >
                     <Smartphone className="w-4 h-4" />
-                    <span>
-                      {lang === 'hi'
-                        ? `UPI ऐप से ₹${grandTotal} पेमेंट करें (GPay / PhonePe)`
-                        : `Pay ₹${grandTotal} via UPI App (GPay / PhonePe)`}
-                    </span>
+                    <span>Pay ₹{grandTotal} via UPI App (GPay / PhonePe)</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
-
                   <button
                     type="button"
                     onClick={() => setShowQrOnMobile((s) => !s)}
-                    className="w-full py-1.5 text-[11px] font-bold text-indigo-700 inline-flex items-center justify-center gap-1 hover:underline"
+                    className="w-full py-1 text-[11px] font-bold text-indigo-700 inline-flex items-center justify-center gap-1 hover:underline"
                   >
                     <QrCode className="w-3.5 h-3.5" />
-                    <span>
-                      {showQrOnMobile
-                        ? lang === 'hi'
-                          ? 'QR कोड छिपाएँ'
-                          : 'Hide QR Code'
-                        : lang === 'hi'
-                        ? 'दूसरे फोन से स्कैन करने के लिए QR दिखाएँ'
-                        : 'Show QR Code to scan from another phone'}
-                    </span>
+                    <span>{showQrOnMobile ? 'Hide QR Code' : 'Show QR Code'}</span>
                   </button>
                 </div>
               ) : null}
 
-              {/* Desktop (always visible) OR Mobile (when toggled): Scannable UPI QR Code */}
               {(!mobileUser || showQrOnMobile) && (
                 <div className="bg-white rounded-2xl border border-indigo-100 p-3 flex flex-col items-center text-center space-y-2">
-                  <QRCodeSVG
-                    value={upiIntentUrl}
-                    size={168}
-                    level="M"
-                    includeMargin
-                    bgColor="#ffffff"
-                    fgColor="#0f172a"
-                  />
+                  <QRCodeSVG value={upiIntentUrl} size={164} level="M" includeMargin />
                   <div>
                     <p className="text-xs font-extrabold text-slate-900">
-                      {lang === 'hi'
-                        ? `GPay / PhonePe / Paytm से ₹${grandTotal} स्कैन करें`
-                        : `Scan with GPay / PhonePe / Paytm to pay ₹${grandTotal}`}
+                      Scan with GPay / PhonePe / Paytm to pay ₹{grandTotal}
                     </p>
                     <a
                       href={upiIntentUrl}
@@ -581,15 +632,12 @@ export const CartCheckoutScreen: React.FC = () => {
                       className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline mt-0.5"
                     >
                       <ExternalLink className="w-3 h-3" />
-                      <span>
-                        {lang === 'hi' ? 'या UPI लिंक खोलें' : 'Or open UPI payment intent'}
-                      </span>
+                      <span>Open UPI intent link</span>
                     </a>
                   </div>
                 </div>
               )}
 
-              {/* Payment Confirmation + Optional UTR Reference */}
               <div className="bg-white rounded-xl border border-indigo-100 p-2.5 space-y-2">
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                   <input
@@ -598,45 +646,21 @@ export const CartCheckoutScreen: React.FC = () => {
                     onChange={(e) => setUpiMarkedPaid(e.target.checked)}
                     className="w-4 h-4 accent-emerald-600 rounded"
                   />
-                  <span>
-                    {lang === 'hi'
-                      ? 'मैंने UPI पेमेंट पूरा कर दिया है (PAID)'
-                      : 'I have completed the UPI payment (Mark Paid)'}
-                  </span>
+                  <span>I have completed the UPI payment (Mark Paid)</span>
                 </label>
-
                 <input
                   type="text"
                   value={upiRef}
                   onChange={(e) => setUpiRef(e.target.value)}
-                  placeholder={
-                    lang === 'hi'
-                      ? 'UPI ट्रांज़ैक्शन / UTR नंबर (वैकल्पिक)'
-                      : 'UPI Transaction / UTR Reference (Optional)'
-                  }
+                  placeholder="UPI Transaction / UTR Reference (Optional)"
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:border-indigo-500"
                 />
-
-                <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
-                  <span>{lang === 'hi' ? 'सेव होने वाला पेमेंट स्टेटस:' : 'Saved Payment Status:'}</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full uppercase ${
-                      resolvedPaymentStatus === 'paid'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : resolvedPaymentStatus === 'upi_initiated'
-                        ? 'bg-indigo-100 text-indigo-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {resolvedPaymentStatus.replace('_', ' ')}
-                  </span>
-                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* WhatsApp Summary Live Preview Toggle */}
+        {/* WhatsApp Preview Toggle */}
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
           <div className="flex items-center justify-between">
             <button
@@ -645,15 +669,7 @@ export const CartCheckoutScreen: React.FC = () => {
               className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 hover:text-emerald-700"
             >
               <Eye className="w-3.5 h-3.5 text-emerald-600" />
-              <span>
-                {showPreview
-                  ? lang === 'hi'
-                    ? 'WhatsApp मैसेज छिपाएँ'
-                    : 'Hide WhatsApp Summary Preview'
-                  : lang === 'hi'
-                  ? 'WhatsApp ऑर्डर मैसेज देखें'
-                  : 'Preview WhatsApp Order Summary'}
-              </span>
+              <span>{showPreview ? 'Hide WhatsApp Summary' : 'Preview WhatsApp Order Summary'}</span>
             </button>
             <button
               type="button"
@@ -661,11 +677,11 @@ export const CartCheckoutScreen: React.FC = () => {
               className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1 hover:underline"
             >
               {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-              <span>{copied ? (lang === 'hi' ? 'कॉपी हुआ' : 'Copied') : lang === 'hi' ? 'कॉपी' : 'Copy'}</span>
+              <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
           {showPreview && (
-            <pre className="mt-2.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700 max-h-52 overflow-y-auto">
+            <pre className="mt-2.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700 max-h-48 overflow-y-auto">
               {draftWhatsAppPreview}
             </pre>
           )}
@@ -677,25 +693,22 @@ export const CartCheckoutScreen: React.FC = () => {
           </p>
         )}
 
-        {/* Action Buttons */}
         <div className="space-y-2 pt-1">
           <button
             type="button"
-            disabled={isSubmittingOrder}
-            onClick={() => handleCheckout(false)}
+            disabled={isSubmittingOrder || !activeCafeStore.isOpen}
+            onClick={() => void handleCheckout(false)}
             className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 transition"
           >
             {isSubmittingOrder
-              ? lang === 'hi'
-                ? 'ऑर्डर सेव हो रहा है...'
-                : 'Saving Order...'
+              ? 'Placing Order...'
               : `${t('placeOrderBtn', lang)} • ₹${grandTotal}`}
           </button>
 
           <button
             type="button"
-            disabled={isSubmittingOrder}
-            onClick={() => handleCheckout(true)}
+            disabled={isSubmittingOrder || !activeCafeStore.isOpen}
+            onClick={() => void handleCheckout(true)}
             className="w-full py-3 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5b] disabled:opacity-60 active:scale-[0.99] text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-md transition"
           >
             <MessageCircle className="w-4 h-4" />

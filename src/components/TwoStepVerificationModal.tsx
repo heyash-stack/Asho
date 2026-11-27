@@ -30,16 +30,8 @@ const PURPOSE_LABELS: Record<TwoStepPurpose, { en: string; hi: string }> = {
     hi: 'साइन इन / 2-स्टेप वेरिफिकेशन',
   },
   order: {
-    en: 'Verify Identity to Confirm Order',
+    en: 'Verify Phone to Confirm Order',
     hi: 'ऑर्डर कन्फर्म करने के लिए वेरीफाई करें',
-  },
-  photo_order: {
-    en: 'Verify Identity to Send Photo Order',
-    hi: 'फोटो ऑर्डर भेजने के लिए वेरीफाई करें',
-  },
-  partner: {
-    en: 'Verify Partner Registration',
-    hi: 'पार्टनर रजिस्ट्रेशन वेरीफाई करें',
   },
 };
 

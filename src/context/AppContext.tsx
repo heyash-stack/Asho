@@ -1,19 +1,19 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { User } from '@supabase/supabase-js';
 import {
   AppTab,
   CartItem,
-  CategoryId,
-  DeliveryPartnerApplication,
+  CustomerProfile,
+  CustomerRating,
+  DeliveryPartner,
   Language,
   Order,
-  OrderStage,
+  OrderStatus,
   PaymentMode,
   PaymentStatus,
   Product,
   SecurityState,
-  ShopRegistration,
   Store,
   TwoStepChallenge,
   TwoStepPurpose,
@@ -22,18 +22,34 @@ import {
 import {
   DEFAULT_LOCATION_ID as FALLBACK_DEFAULT_LOCATION_ID,
   LOCATIONS as FALLBACK_LOCATIONS,
-  STORES as FALLBACK_STORES,
 } from '../data/locations';
-import { PRODUCTS as FALLBACK_PRODUCTS } from '../data/catalog';
+import {
+  DEFAULT_CAFE_PRODUCTS,
+  DEFAULT_CAFE_STORE_ID,
+  DEFAULT_CAFE_STORES,
+  DEFAULT_DELIVERY_PARTNERS,
+} from '../data/cafeCatalog';
 import { supabase } from '../lib/supabase';
 import {
+  checkCustomerDefaulterInSupabase,
+  DbOrderRow,
+  deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
-  fetchCatalogFromSupabase,
+  fetchCafeMvpData,
+  fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
+  mapDbOrderRow,
+  normalizeOrderStatus,
   saveOrderToSupabase,
+  setCustomerDefaulterInSupabase,
+  submitCustomerRatingInSupabase,
+  submitDeliveryBoyRatingInSupabase,
   toggleProductStockInSupabase,
+  toggleStoreOpenInSupabase,
   updateOrderInSupabase,
+  upsertDeliveryPartnerInSupabase,
   upsertProductInSupabase,
+  upsertStoreInSupabase,
 } from '../lib/supabaseService';
 
 interface CheckoutPayload {
@@ -46,32 +62,27 @@ interface CheckoutPayload {
   upiRef?: string;
 }
 
-interface PhotoOrderPayload extends CheckoutPayload {
-  orderKind: 'kirana_parchi' | 'rx_prescription';
-  imageDataUrl: string;
-  publicImageUrl?: string;
-  storagePath?: string;
-  fileName: string;
-  note: string;
-}
-
 interface AppContextValue {
   lang: Language;
   setLang: (lang: Language) => void;
   toggleLang: () => void;
 
-  // Dynamic Catalog & Locations (Supabase-backed with local fallback)
+  // Dynamic Supabase-backed Data
   locations: Village[];
-  stores: Record<string, Store>;
+  stores: Store[];
+  activeCafeStore: Store;
   products: Product[];
+  deliveryPartners: DeliveryPartner[];
+  customers: CustomerProfile[];
+  customerRatings: CustomerRating[];
   defaultLocationId: string;
   isLoadingCatalog: boolean;
   catalogSource: 'supabase' | 'local';
   getLocationById: (villageId: string) => Village;
-  getMappedStoreFor: (villageId: string, category: CategoryId) => Store;
-  getMappedStoresList: (villageId: string) => Store[];
-  getDistanceForStore: (store: Store, villageId: string) => string;
+  getCustomerByPhone: (phone: string) => CustomerProfile | undefined;
+  checkCustomerDefaulter: (phone: string) => Promise<CustomerProfile | null>;
 
+  // Selected Village
   selectedVillageId: string;
   hasChosenVillage: boolean;
   currentVillage: Village;
@@ -79,14 +90,13 @@ interface AppContextValue {
   isVillageModalOpen: boolean;
   setVillageModalOpen: (open: boolean) => void;
 
+  // Navigation & Search
   activeTab: AppTab;
   setActiveTab: (tab: AppTab) => void;
-  selectedCategory: CategoryId | 'all';
-  setSelectedCategory: (cat: CategoryId | 'all') => void;
-  openCategory: (cat: CategoryId | 'all') => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
 
+  // Cart
   cart: CartItem[];
   addToCart: (productId: string) => void;
   decrementCart: (productId: string) => void;
@@ -98,40 +108,58 @@ interface AppContextValue {
   grandTotal: number;
   amountForFreeDelivery: number;
 
+  // Orders & Realtime New Order Queue (for /shop & /admin alerts)
   orders: Order[];
+  latestIncomingOrder: Order | null;
+  dismissIncomingOrder: () => void;
   isSubmittingOrder: boolean;
   activeTrackerOrderId: string | null;
   setActiveTrackerOrderId: (id: string | null) => void;
   placeCartOrder: (payload: CheckoutPayload) => Promise<Order>;
-  placePhotoOrder: (payload: PhotoOrderPayload) => Promise<Order>;
-  advanceOrderStage: (orderId: string) => void;
-  updateOrderStage: (orderId: string, stage: OrderStage) => Promise<void>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  assignOrderDeliveryPartner: (orderId: string, partnerId: string | null) => Promise<void>;
+  assignOrderStore: (orderId: string, storeId: string) => Promise<void>;
   updateOrderPaymentStatus: (
     orderId: string,
     paymentStatus: PaymentStatus,
     upiRef?: string
   ) => Promise<void>;
-  setPhotoOrderBill: (orderId: string, billAmount: number) => Promise<void>;
   refreshOrdersFromSupabase: () => Promise<void>;
 
-  // Admin Product Management (Supabase-backed)
-  saveProduct: (product: Product) => Promise<{ ok: boolean; errorMessage?: string }>;
-  deleteProduct: (productId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
-  toggleProductStock: (productId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
+  // Ratings & Defaulters
+  rateDeliveryBoy: (orderId: string, rating: number, feedback?: string) => Promise<void>;
+  submitDeliveryCustomerRating: (params: {
+    orderId: string;
+    deliveryPartnerId: string;
+    rating: number;
+    reason: string;
+    nextStatus: 'delivered' | 'cancelled';
+  }) => Promise<void>;
+  toggleCustomerDefaulter: (
+    phone: string,
+    name: string,
+    isDefaulter: boolean,
+    reason?: string
+  ) => Promise<void>;
 
-  shopRegistrations: ShopRegistration[];
-  deliveryApplications: DeliveryPartnerApplication[];
-  registerShop: (data: Omit<ShopRegistration, 'id' | 'submittedAt'>) => ShopRegistration;
-  applyDeliveryPartner: (
-    data: Omit<DeliveryPartnerApplication, 'id' | 'submittedAt'>
-  ) => DeliveryPartnerApplication;
+  // Store & Menu Management (/shop & /admin)
+  toggleStoreOpen: (storeId: string) => Promise<void>;
+  saveStore: (store: Store) => Promise<void>;
+  saveProduct: (product: Product) => Promise<{ ok: boolean; errorMessage?: string }>;
+  deleteProduct: (productId: string) => Promise<{ ok: boolean }>;
+  toggleProductStock: (productId: string) => Promise<{ ok: boolean }>;
+
+  // Delivery Partner Management (/admin)
+  saveDeliveryPartner: (
+    partner: Omit<DeliveryPartner, 'id'> & { id?: string }
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  deleteDeliveryPartner: (partnerId: string) => Promise<{ ok: boolean }>;
 
   toast: string | null;
   showToast: (msg: string) => void;
-
   savedCustomer: { name: string; phone: string; landmark: string };
 
-  // 2-Step Verification & Supabase Auth User State
+  // 2-Step Verification & Supabase Auth
   authUser: User | null;
   isAuthLoading: boolean;
   signOutAuth: () => Promise<void>;
@@ -154,11 +182,14 @@ const AppContext = createContext<AppContextValue | null>(null);
 const STORAGE_KEYS = {
   lang: 'asho_lang_v1',
   village: 'asho_village_v1',
-  cart: 'asho_cart_v1',
-  orders: 'asho_orders_v1',
-  shops: 'asho_shops_v1',
-  riders: 'asho_riders_v1',
-  customer: 'asho_customer_v1',
+  cart: 'asho_cafe_cart_v2',
+  orders: 'asho_cafe_orders_v2',
+  stores: 'asho_cafe_stores_v2',
+  products: 'asho_cafe_products_v2',
+  partners: 'asho_cafe_partners_v2',
+  customers: 'asho_cafe_customers_v2',
+  ratings: 'asho_cafe_ratings_v2',
+  customerInfo: 'asho_customer_v1',
   security: 'asho_security_v1',
 };
 
@@ -169,6 +200,20 @@ const DEFAULT_SECURITY: SecurityState = {
   verifiedAt: null,
   securityPin: null,
 };
+
+const TAB_TO_PATH: Record<AppTab, string> = {
+  home: '/',
+  menu: '/menu',
+  cart: '/cart',
+  account: '/account',
+};
+
+function pathToTab(pathname: string): AppTab {
+  if (pathname.startsWith('/menu')) return 'menu';
+  if (pathname.startsWith('/cart')) return 'cart';
+  if (pathname.startsWith('/account')) return 'account';
+  return 'home';
+}
 
 function safeRead<T>(key: string, fallback: T): T {
   try {
@@ -191,32 +236,26 @@ function generateId(prefix: string): string {
   return `${prefix}-${num}`;
 }
 
-const TAB_TO_PATH: Record<AppTab, string> = {
-  home: '/',
-  categories: '/categories',
-  photo: '/photo-order',
-  cart: '/cart',
-  account: '/account',
-};
-
-function pathToTab(pathname: string): AppTab {
-  if (pathname.startsWith('/categories')) return 'categories';
-  if (pathname.startsWith('/photo-order')) return 'photo';
-  if (pathname.startsWith('/cart')) return 'cart';
-  if (pathname.startsWith('/account') || pathname.startsWith('/admin')) return 'account';
-  return 'home';
-}
-
-const VALID_CATEGORIES: CategoryId[] = ['kirana', 'medicines', 'food', 'fashion'];
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const routerLocation = useLocation();
   const navigate = useNavigate();
 
-  // Dynamic Supabase-fetched data (initialized with local fallback for instant first paint)
   const [locations, setLocations] = useState<Village[]>(FALLBACK_LOCATIONS);
-  const [stores, setStores] = useState<Record<string, Store>>(FALLBACK_STORES);
-  const [products, setProducts] = useState<Product[]>(FALLBACK_PRODUCTS);
+  const [stores, setStores] = useState<Store[]>(() =>
+    safeRead<Store[]>(STORAGE_KEYS.stores, DEFAULT_CAFE_STORES)
+  );
+  const [products, setProducts] = useState<Product[]>(() =>
+    safeRead<Product[]>(STORAGE_KEYS.products, DEFAULT_CAFE_PRODUCTS)
+  );
+  const [deliveryPartners, setDeliveryPartners] = useState<DeliveryPartner[]>(() =>
+    safeRead<DeliveryPartner[]>(STORAGE_KEYS.partners, DEFAULT_DELIVERY_PARTNERS)
+  );
+  const [customers, setCustomers] = useState<CustomerProfile[]>(() =>
+    safeRead<CustomerProfile[]>(STORAGE_KEYS.customers, [])
+  );
+  const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>(() =>
+    safeRead<CustomerRating[]>(STORAGE_KEYS.ratings, [])
+  );
   const [defaultLocationId, setDefaultLocationId] = useState<string>(FALLBACK_DEFAULT_LOCATION_ID);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
   const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>('local');
@@ -227,65 +266,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved && FALLBACK_LOCATIONS.some((v) => v.id === saved) ? saved : null;
   });
   const [isVillageModalOpen, setVillageModalOpen] = useState<boolean>(() => !storedVillage);
-
-  const activeTab: AppTab = useMemo(
-    () => pathToTab(routerLocation.pathname),
-    [routerLocation.pathname]
-  );
-
-  const setActiveTab = useCallback(
-    (tab: AppTab) => {
-      navigate(TAB_TO_PATH[tab]);
-    },
-    [navigate]
-  );
-
-  const [selectedCategory, setSelectedCategoryState] = useState<CategoryId | 'all'>(() => {
-    const params = new URLSearchParams(routerLocation.search);
-    const catParam = params.get('cat') as CategoryId | null;
-    return catParam && VALID_CATEGORIES.includes(catParam) ? catParam : 'all';
-  });
-
-  // Sync selectedCategory when user navigates via URL or browser back/forward on /categories
-  useEffect(() => {
-    if (!routerLocation.pathname.startsWith('/categories')) return;
-    const params = new URLSearchParams(routerLocation.search);
-    const catParam = params.get('cat') as CategoryId | null;
-    if (catParam && VALID_CATEGORIES.includes(catParam)) {
-      setSelectedCategoryState(catParam);
-    } else {
-      setSelectedCategoryState('all');
-    }
-  }, [routerLocation.pathname, routerLocation.search]);
-
-  const setSelectedCategory = useCallback(
-    (cat: CategoryId | 'all') => {
-      setSelectedCategoryState(cat);
-      if (routerLocation.pathname.startsWith('/categories')) {
-        navigate(cat === 'all' ? '/categories' : `/categories?cat=${cat}`, { replace: true });
-      }
-    },
-    [navigate, routerLocation.pathname]
-  );
-
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [cart, setCart] = useState<CartItem[]>(() => safeRead<CartItem[]>(STORAGE_KEYS.cart, []));
   const [orders, setOrders] = useState<Order[]>(() => safeRead<Order[]>(STORAGE_KEYS.orders, []));
+  const [latestIncomingOrder, setLatestIncomingOrder] = useState<Order | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
   const [activeTrackerOrderId, setActiveTrackerOrderId] = useState<string | null>(null);
 
-  const [shopRegistrations, setShopRegistrations] = useState<ShopRegistration[]>(() =>
-    safeRead<ShopRegistration[]>(STORAGE_KEYS.shops, [])
-  );
-  const [deliveryApplications, setDeliveryApplications] = useState<DeliveryPartnerApplication[]>(
-    () => safeRead<DeliveryPartnerApplication[]>(STORAGE_KEYS.riders, [])
-  );
   const [savedCustomer, setSavedCustomer] = useState<{
     name: string;
     phone: string;
     landmark: string;
-  }>(() => safeRead(STORAGE_KEYS.customer, { name: '', phone: '', landmark: '' }));
+  }>(() => safeRead(STORAGE_KEYS.customerInfo, { name: '', phone: '', landmark: '' }));
 
   const [security, setSecurity] = useState<SecurityState>(() => ({
     ...DEFAULT_SECURITY,
@@ -294,10 +287,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(Boolean(supabase));
   const [activeChallenge, setActiveChallenge] = useState<TwoStepChallenge | null>(null);
-
   const [toast, setToast] = useState<string | null>(null);
 
-  // Sync Supabase Auth logged-in user session
+  const storesRef = useRef(stores);
+  useEffect(() => {
+    storesRef.current = stores;
+  }, [stores]);
+
+  const storeLookup = useMemo(() => {
+    const map: Record<string, Store> = {};
+    stores.forEach((s) => {
+      map[s.id] = s;
+    });
+    return map;
+  }, [stores]);
+
+  const activeCafeStore = useMemo(
+    () =>
+      stores.find((s) => s.category === 'cafe') ??
+      stores.find((s) => s.id === DEFAULT_CAFE_STORE_ID) ??
+      stores[0] ??
+      DEFAULT_CAFE_STORES[0],
+    [stores]
+  );
+
+  // Persist local mirrors
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.lang, JSON.stringify(lang));
+  }, [lang]);
+  useEffect(() => {
+    if (storedVillage) localStorage.setItem(STORAGE_KEYS.village, JSON.stringify(storedVillage));
+  }, [storedVillage]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
+  }, [cart]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
+  }, [orders]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.stores, JSON.stringify(stores));
+  }, [stores]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(products));
+  }, [products]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.partners, JSON.stringify(deliveryPartners));
+  }, [deliveryPartners]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.customers, JSON.stringify(customers));
+  }, [customers]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.ratings, JSON.stringify(customerRatings));
+  }, [customerRatings]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.customerInfo, JSON.stringify(savedCustomer));
+  }, [savedCustomer]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.security, JSON.stringify(security));
+  }, [security]);
+
+  // Sync Supabase Auth session
   useEffect(() => {
     if (!supabase) {
       setIsAuthLoading(false);
@@ -317,10 +366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             verifiedPhone: clean10,
             verifiedAt: prev.verifiedAt ?? nowTimeString(),
           }));
-          setSavedCustomer((prev) => ({
-            ...prev,
-            phone: prev.phone || clean10,
-          }));
+          setSavedCustomer((prev) => ({ ...prev, phone: prev.phone || clean10 }));
         }
       }
     };
@@ -341,106 +387,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Fetch products, locations, and mapped stores from Supabase on mount
+  // Load Cafe MVP data from Supabase on mount
   useEffect(() => {
     let cancelled = false;
 
-    const loadSupabaseCatalog = async () => {
+    const loadAll = async () => {
       setIsLoadingCatalog(true);
       try {
-        const result = await fetchCatalogFromSupabase();
-        if (cancelled) return;
-        if (result) {
-          setLocations(result.locations);
-          if (Object.keys(result.stores).length > 0) {
-            setStores(result.stores);
-          }
-          setProducts(result.products);
-          if (result.defaultLocationId) {
-            setDefaultLocationId(result.defaultLocationId);
-          }
-          setCatalogSource('supabase');
+        const data = await fetchCafeMvpData();
+        if (cancelled || !data) return;
+        let usedSupabase = false;
 
-          // Ensure stored village exists in fetched Supabase locations
-          setStoredVillage((prev) =>
-            prev && result.locations.some((loc) => loc.id === prev) ? prev : prev ? null : null
-          );
+        if (data.locations && data.locations.length > 0) {
+          setLocations(data.locations);
+          if (data.defaultLocationId) setDefaultLocationId(data.defaultLocationId);
+          usedSupabase = true;
         }
+        if (data.stores && data.stores.length > 0) {
+          const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
+          setStores(cafeOnly.length > 0 ? cafeOnly : data.stores);
+          usedSupabase = true;
+        }
+        if (data.products && data.products.length > 0) {
+          setProducts(data.products);
+          usedSupabase = true;
+        }
+        if (data.deliveryPartners && data.deliveryPartners.length > 0) {
+          setDeliveryPartners(data.deliveryPartners);
+          usedSupabase = true;
+        }
+        if (data.customers) {
+          setCustomers(data.customers);
+        }
+        if (data.customerRatings) {
+          setCustomerRatings(data.customerRatings);
+        }
+        if (data.orders) {
+          setOrders((prev) => {
+            const merged = new Map<string, Order>();
+            for (const o of data.orders!) merged.set(o.id, o);
+            for (const lo of prev) {
+              if (!merged.has(lo.id)) merged.set(lo.id, lo);
+            }
+            return Array.from(merged.values());
+          });
+        }
+        if (usedSupabase) setCatalogSource('supabase');
       } finally {
         if (!cancelled) setIsLoadingCatalog(false);
       }
     };
 
-    void loadSupabaseCatalog();
+    void loadAll();
     return () => {
       cancelled = true;
     };
   }, []);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
-    const remoteOrders = await fetchOrdersFromSupabase();
-    if (!remoteOrders) return;
+    const remote = await fetchOrdersFromSupabase(storeLookup);
+    if (!remote) return;
     setOrders((prev) => {
       const merged = new Map<string, Order>();
-      for (const ro of remoteOrders) {
-        const localMatch = prev.find((lo) => lo.id === ro.id);
-        merged.set(ro.id, {
-          ...ro,
-          photoOrder: ro.photoOrder
-            ? {
-                ...ro.photoOrder,
-                imageDataUrl:
-                  ro.photoOrder.publicImageUrl ||
-                  ro.photoOrder.imageDataUrl ||
-                  localMatch?.photoOrder?.imageDataUrl ||
-                  '',
-              }
-            : localMatch?.photoOrder,
-        });
-      }
-      // Keep any local-only orders not yet synced to Supabase
+      for (const ro of remote) merged.set(ro.id, ro);
       for (const lo of prev) {
-        if (!merged.has(lo.id)) {
-          merged.set(lo.id, lo);
-        }
+        if (!merged.has(lo.id)) merged.set(lo.id, lo);
       }
       return Array.from(merged.values());
     });
-  }, []);
+  }, [storeLookup]);
 
-  // Subscribe to Supabase Realtime updates on `orders` so OrderTrackerModal updates live
+  // Supabase Realtime Subscription on `orders` (INSERT + UPDATE)
   useEffect(() => {
     if (!supabase) return;
 
-    void refreshOrdersFromSupabase();
-
     const channel = supabase
-      .channel('asho-orders-live')
+      .channel('asho-cafe-orders-realtime')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'orders' },
+        async (payload) => {
+          const inserted = payload.new as DbOrderRow;
+          if (!inserted?.id) return;
+
+          const lookup: Record<string, Store> = {};
+          storesRef.current.forEach((s) => {
+            lookup[s.id] = s;
+          });
+
+          // Fetch full order with order_items (wait briefly so order_items insert commits)
+          await new Promise((r) => setTimeout(r, 350));
+          const fullOrder =
+            (await fetchOrderByIdFromSupabase(inserted.id, lookup)) ??
+            mapDbOrderRow(inserted, lookup);
+
+          setOrders((prev) => {
+            if (prev.some((o) => o.id === fullOrder.id)) {
+              return prev.map((o) => (o.id === fullOrder.id ? fullOrder : o));
+            }
+            return [fullOrder, ...prev];
+          });
+
+          setLatestIncomingOrder(fullOrder);
+        }
+      )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'orders' },
         (payload) => {
-          const updated = payload.new as {
-            id?: string;
-            stage?: OrderStage;
-            stage_timestamps?: Partial<Record<OrderStage, string>>;
-            subtotal?: number;
-            total?: number;
-            payment_status?: PaymentStatus;
-            upi_ref?: string | null;
-          };
+          const updated = payload.new as DbOrderRow;
           if (!updated?.id) return;
+          const nextStatus = normalizeOrderStatus(updated.status || updated.stage);
           setOrders((prev) =>
             prev.map((o) =>
               o.id === updated.id
                 ? {
                     ...o,
-                    stage: updated.stage ?? o.stage,
+                    status: nextStatus,
                     stageTimestamps: updated.stage_timestamps ?? o.stageTimestamps,
-                    subtotal: typeof updated.subtotal === 'number' ? updated.subtotal : o.subtotal,
-                    total: typeof updated.total === 'number' ? updated.total : o.total,
+                    storeId: updated.store_id ?? o.storeId,
+                    deliveryPartnerId:
+                      updated.delivery_partner_id !== undefined
+                        ? updated.delivery_partner_id
+                        : o.deliveryPartnerId,
+                    rider:
+                      updated.rider && updated.rider.name
+                        ? {
+                            id: updated.delivery_partner_id ?? updated.rider.id,
+                            name: updated.rider.name,
+                            phone: updated.rider.phone ?? '',
+                          }
+                        : o.rider,
                     paymentStatus: updated.payment_status ?? o.paymentStatus,
                     upiRef: updated.upi_ref ?? o.upiRef,
+                    deliveryBoyRating:
+                      updated.delivery_boy_rating !== undefined
+                        ? updated.delivery_boy_rating
+                        : o.deliveryBoyRating,
+                    deliveryBoyFeedback:
+                      updated.delivery_boy_feedback !== undefined
+                        ? updated.delivery_boy_feedback
+                        : o.deliveryBoyFeedback,
                   }
                 : o
             )
@@ -452,40 +539,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, [refreshOrdersFromSupabase]);
+  }, []);
+
+  const showToast = useCallback((msg: string) => setToast(msg), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2800);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const activeTab: AppTab = useMemo(
+    () => pathToTab(routerLocation.pathname),
+    [routerLocation.pathname]
+  );
+
+  const setActiveTab = useCallback(
+    (tab: AppTab) => {
+      navigate(TAB_TO_PATH[tab]);
+    },
+    [navigate]
+  );
 
   const getLocationById = useCallback(
-    (villageId: string): Village => {
-      return (
-        locations.find((v) => v.id === villageId) ??
-        locations.find((v) => v.id === defaultLocationId) ??
-        locations[0] ??
-        FALLBACK_LOCATIONS[0]
-      );
-    },
+    (villageId: string): Village =>
+      locations.find((v) => v.id === villageId) ??
+      locations.find((v) => v.id === defaultLocationId) ??
+      locations[0] ??
+      FALLBACK_LOCATIONS[0],
     [locations, defaultLocationId]
   );
-
-  const getMappedStoreFor = useCallback(
-    (villageId: string, category: CategoryId): Store => {
-      const village = getLocationById(villageId);
-      const storeId = village.mappedStores[category];
-      return stores[storeId] ?? FALLBACK_STORES[storeId] ?? Object.values(stores)[0];
-    },
-    [getLocationById, stores]
-  );
-
-  const getMappedStoresList = useCallback(
-    (villageId: string): Store[] => {
-      const order: CategoryId[] = ['kirana', 'medicines', 'food', 'fashion'];
-      return order.map((cat) => getMappedStoreFor(villageId, cat)).filter(Boolean);
-    },
-    [getMappedStoreFor]
-  );
-
-  const getDistanceForStore = useCallback((store: Store, villageId: string): string => {
-    return store.distanceByVillage[villageId] ?? '1.8 km';
-  }, []);
 
   const selectedVillageId = storedVillage ?? defaultLocationId;
   const hasChosenVillage = storedVillage !== null;
@@ -494,73 +576,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [getLocationById, selectedVillageId]
   );
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.lang, JSON.stringify(lang));
-  }, [lang]);
-
-  useEffect(() => {
-    if (storedVillage) {
-      localStorage.setItem(STORAGE_KEYS.village, JSON.stringify(storedVillage));
-    }
-  }, [storedVillage]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
-  }, [cart]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
-  }, [orders]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.shops, JSON.stringify(shopRegistrations));
-  }, [shopRegistrations]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.riders, JSON.stringify(deliveryApplications));
-  }, [deliveryApplications]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.customer, JSON.stringify(savedCustomer));
-  }, [savedCustomer]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.security, JSON.stringify(security));
-  }, [security]);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-  };
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 2600);
-    return () => clearTimeout(timer);
-  }, [toast]);
-
-  const setLang = (next: Language) => setLangState(next);
-  const toggleLang = () => setLangState((prev) => (prev === 'en' ? 'hi' : 'en'));
-
   const selectVillage = (villageId: string) => {
     setStoredVillage(villageId);
     setVillageModalOpen(false);
     const v = getLocationById(villageId);
     showToast(
       lang === 'hi'
-        ? `${v.name.hi} की नज़दीकी दुकानें जुड़ गईं (${v.etaRange})`
-        : `Mapped nearest stores for ${v.name.en} (${v.etaRange})`
+        ? `${v.name.hi} चुना गया (${v.etaRange})`
+        : `Delivering to ${v.name.en} (${v.etaRange})`
     );
   };
 
-  const openCategory = useCallback(
-    (cat: CategoryId | 'all') => {
-      setSelectedCategoryState(cat);
-      navigate(cat === 'all' ? '/categories' : `/categories?cat=${cat}`);
+  const getCustomerByPhone = useCallback(
+    (phone: string) => {
+      const clean = phone.replace(/\D/g, '').slice(-10);
+      return customers.find((c) => c.phone === clean);
     },
-    [navigate]
+    [customers]
   );
 
+  const checkCustomerDefaulter = useCallback(
+    async (phone: string): Promise<CustomerProfile | null> => {
+      const clean = phone.replace(/\D/g, '').slice(-10);
+      if (clean.length !== 10) return null;
+
+      const remote = await checkCustomerDefaulterInSupabase(clean);
+      if (remote) {
+        setCustomers((prev) => {
+          const exists = prev.some((c) => c.phone === remote.phone);
+          return exists
+            ? prev.map((c) => (c.phone === remote.phone ? remote : c))
+            : [remote, ...prev];
+        });
+        return remote;
+      }
+      return customers.find((c) => c.phone === clean) ?? null;
+    },
+    [customers]
+  );
+
+  // Cart helpers
   const addToCart = (productId: string) => {
+    if (!activeCafeStore.isOpen) {
+      showToast(
+        lang === 'hi'
+          ? 'कैफ़े अभी बंद है — खुलने पर ऑर्डर करें।'
+          : 'Cafe is currently closed. Please check back soon.'
+      );
+      return;
+    }
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.productId === productId);
       if (idx >= 0) {
@@ -587,10 +651,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let count = 0;
     let subtotal = 0;
     for (const item of cart) {
-      const product = products.find((p) => p.id === item.productId);
-      if (product) {
+      const prod = products.find((p) => p.id === item.productId);
+      if (prod) {
         count += item.quantity;
-        subtotal += product.price * item.quantity;
+        subtotal += prod.price * item.quantity;
       }
     }
     return { cartCount: count, cartSubtotal: subtotal };
@@ -606,24 +670,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const grandTotal = cartSubtotal + deliveryFee;
   const amountForFreeDelivery = Math.max(0, currentVillage.freeDeliveryAbove - cartSubtotal);
 
+  // Place Cafe Order
   const placeCartOrder = async (payload: CheckoutPayload): Promise<Order> => {
     setIsSubmittingOrder(true);
     try {
       const village = getLocationById(payload.villageId);
-      if (payload.villageId !== selectedVillageId) {
-        setStoredVillage(payload.villageId);
-      }
+      if (payload.villageId !== selectedVillageId) setStoredVillage(payload.villageId);
+
       setSavedCustomer({
         name: payload.customerName,
         phone: payload.customerPhone,
         landmark: payload.landmark,
       });
 
+      const cafeStore = activeCafeStore;
       const items = cart
         .map((ci) => {
           const prod = products.find((p) => p.id === ci.productId);
           if (!prod) return null;
-          const mappedStore = getMappedStoreFor(village.id, prod.category);
+          const st = storeLookup[prod.storeId] ?? cafeStore;
           return {
             productId: prod.id,
             name: prod.name,
@@ -631,20 +696,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             price: prod.price,
             quantity: ci.quantity,
             category: prod.category,
-            storeId: mappedStore.id,
-            storeName: mappedStore.name,
-            storePhone: mappedStore.phone,
+            storeId: st.id,
+            storeName: st.name,
+            storePhone: st.phone,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
       const subtotal = items.reduce((acc, it) => acc + it.price * it.quantity, 0);
       const fee = subtotal >= village.freeDeliveryAbove ? 0 : village.deliveryFee;
+      const nowTs = nowTimeString();
 
       const newOrder: Order = {
         id: generateId('ASHO'),
-        createdAt: nowTimeString(),
-        type: 'cart',
+        createdAt: nowTs,
+        createdAtIso: new Date().toISOString(),
+        storeId: cafeStore.id,
+        storeName: cafeStore.name,
+        storePhone: cafeStore.phone,
+        deliveryPartnerId: null,
         villageId: village.id,
         villageName: village.name,
         customerName: payload.customerName,
@@ -654,146 +724,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paymentStatus:
           payload.paymentStatus ?? (payload.paymentMode === 'cod' ? 'cod_pending' : 'pending'),
         upiRef: payload.upiRef?.trim() || undefined,
-        stage: 'placed',
-        stageTimestamps: { placed: nowTimeString() },
+        status: 'pending',
+        stageTimestamps: { pending: nowTs },
         items,
         subtotal,
         deliveryFee: fee,
         total: subtotal + fee,
         etaRange: village.etaRange,
-        rider: village.defaultRider,
+        rider: null,
+        deliveryBoyRating: null,
+        deliveryBoyFeedback: null,
       };
 
-      // Persist to Supabase `orders` and `order_items` tables when configured
-      const dbResult = await saveOrderToSupabase(newOrder);
+      const dbRes = await saveOrderToSupabase(newOrder);
 
-      setOrders((prev) => [newOrder, ...prev]);
+      // Keep local customer profile updated
+      setCustomers((prev) => {
+        const cleanPhone = payload.customerPhone.replace(/\D/g, '').slice(-10);
+        const existing = prev.find((c) => c.phone === cleanPhone);
+        if (existing) {
+          return prev.map((c) =>
+            c.phone === cleanPhone ? { ...c, name: payload.customerName } : c
+          );
+        }
+        return [
+          {
+            phone: cleanPhone,
+            name: payload.customerName,
+            avgRating: 5.0,
+            totalRatings: 0,
+            isDefaulter: false,
+          },
+          ...prev,
+        ];
+      });
+
+      setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+      if (!supabase) {
+        // Trigger local popup alert for /shop & /admin testing when offline
+        setLatestIncomingOrder(newOrder);
+      }
       setCart([]);
       setActiveTrackerOrderId(newOrder.id);
 
       showToast(
-        dbResult.savedToSupabase
+        dbRes.savedToSupabase
           ? lang === 'hi'
-            ? `ऑर्डर ${newOrder.id} क्लाउड में सेव और कन्फर्म हो गया!`
-            : `Order ${newOrder.id} saved & confirmed!`
+            ? `ऑर्डर ${newOrder.id} कैफ़े को भेज दिया गया!`
+            : `Order ${newOrder.id} sent live to ${cafeStore.name.en}!`
           : lang === 'hi'
           ? `ऑर्डर ${newOrder.id} कन्फर्म हो गया!`
-          : `Order ${newOrder.id} placed successfully!`
+          : `Order ${newOrder.id} placed!`
       );
+
       return newOrder;
     } finally {
       setIsSubmittingOrder(false);
     }
   };
 
-  const placePhotoOrder = async (payload: PhotoOrderPayload): Promise<Order> => {
-    setIsSubmittingOrder(true);
-    try {
-      const village = getLocationById(payload.villageId);
-      if (payload.villageId !== selectedVillageId) {
-        setStoredVillage(payload.villageId);
-      }
-      setSavedCustomer({
-        name: payload.customerName,
-        phone: payload.customerPhone,
-        landmark: payload.landmark,
-      });
-
-      const category: CategoryId =
-        payload.orderKind === 'rx_prescription' ? 'medicines' : 'kirana';
-      const mappedStore = getMappedStoreFor(village.id, category);
-
-      const newOrder: Order = {
-        id: generateId('PHOTO'),
-        createdAt: nowTimeString(),
-        type: 'photo',
-        villageId: village.id,
-        villageName: village.name,
-        customerName: payload.customerName,
-        customerPhone: payload.customerPhone,
-        landmark: payload.landmark,
-        paymentMode: payload.paymentMode,
-        paymentStatus:
-          payload.paymentStatus ?? (payload.paymentMode === 'cod' ? 'cod_pending' : 'pending'),
-        upiRef: payload.upiRef?.trim() || undefined,
-        stage: 'placed',
-        stageTimestamps: { placed: nowTimeString() },
-        items: [],
-        subtotal: 0,
-        deliveryFee: village.deliveryFee,
-        total: 0,
-        etaRange:
-          payload.orderKind === 'rx_prescription' ? '15–20 mins (Urgent)' : village.etaRange,
-        rider: village.defaultRider,
-        photoOrder: {
-          orderKind: payload.orderKind,
-          imageDataUrl: payload.publicImageUrl ?? payload.imageDataUrl,
-          publicImageUrl: payload.publicImageUrl,
-          storagePath: payload.storagePath,
-          fileName: payload.fileName,
-          note: payload.note,
-          storeId: mappedStore.id,
-          storeName: mappedStore.name,
-          storePhone: mappedStore.phone,
-        },
-      };
-
-      const dbResult = await saveOrderToSupabase(newOrder);
-
-      setOrders((prev) => [newOrder, ...prev]);
-      setActiveTrackerOrderId(newOrder.id);
-      showToast(
-        dbResult.savedToSupabase
-          ? lang === 'hi'
-            ? `पर्ची ऑर्डर ${newOrder.id} क्लाउड में सेव होकर दुकान पर भेजा गया!`
-            : `Photo order ${newOrder.id} saved & routed to ${mappedStore.name.en}!`
-          : lang === 'hi'
-          ? `पर्ची ऑर्डर ${newOrder.id} नज़दीकी दुकान पर भेज दिया गया!`
-          : `Photo order ${newOrder.id} routed to ${mappedStore.name.en}!`
-      );
-      return newOrder;
-    } finally {
-      setIsSubmittingOrder(false);
-    }
-  };
-
-  const updateOrderStage = async (orderId: string, nextStage: OrderStage) => {
+  const updateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
     const target = orders.find((o) => o.id === orderId);
     const ts = nowTimeString();
-    const nextTimestamps: Partial<Record<OrderStage, string>> = {
+    const nextTimestamps: Partial<Record<OrderStatus, string>> = {
       ...(target?.stageTimestamps ?? {}),
-      [nextStage]: ts,
+      [nextStatus]: ts,
     };
 
     setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              stage: nextStage,
-              stageTimestamps: {
-                ...order.stageTimestamps,
-                [nextStage]: ts,
-              },
-            }
-          : order
+      prev.map((o) =>
+        o.id === orderId ? { ...o, status: nextStatus, stageTimestamps: nextTimestamps } : o
       )
     );
 
-    const res = await updateOrderInSupabase(orderId, {
-      stage: nextStage,
+    if (latestIncomingOrder?.id === orderId) {
+      setLatestIncomingOrder(null);
+    }
+
+    await updateOrderInSupabase(orderId, {
+      status: nextStatus,
       stage_timestamps: nextTimestamps,
     });
 
-    showToast(
-      res.ok
-        ? lang === 'hi'
-          ? `ऑर्डर ${orderId} स्टेटस अपडेट व सिंक हुआ!`
-          : `Order ${orderId} updated & synced live!`
-        : lang === 'hi'
-        ? `ऑर्डर ${orderId} स्टेटस अपडेट हुआ!`
-        : `Order ${orderId} status updated!`
+    showToast(`Order ${orderId} → ${nextStatus.replace(/_/g, ' ').toUpperCase()}`);
+  };
+
+  const assignOrderDeliveryPartner = async (orderId: string, partnerId: string | null) => {
+    const partner = partnerId ? deliveryPartners.find((p) => p.id === partnerId) : null;
+    const riderObj = partner ? { id: partner.id, name: partner.name, phone: partner.phone } : null;
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, deliveryPartnerId: partnerId, rider: riderObj } : o
+      )
     );
+
+    await updateOrderInSupabase(orderId, {
+      delivery_partner_id: partnerId,
+      rider: riderObj ?? {},
+    });
+
+    showToast(
+      partner ? `Assigned ${partner.name} to ${orderId}` : `Unassigned rider from ${orderId}`
+    );
+  };
+
+  const assignOrderStore = async (orderId: string, storeId: string) => {
+    const st = storeLookup[storeId];
+    if (!st) return;
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? { ...o, storeId: st.id, storeName: st.name, storePhone: st.phone }
+          : o
+      )
+    );
+
+    await updateOrderInSupabase(orderId, { store_id: st.id });
+    showToast(`Order ${orderId} routed to ${st.name.en}`);
   };
 
   const updateOrderPaymentStatus = async (
@@ -802,14 +851,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     upiRef?: string
   ) => {
     setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              paymentStatus,
-              upiRef: upiRef !== undefined ? upiRef : order.upiRef,
-            }
-          : order
+      prev.map((o) =>
+        o.id === orderId
+          ? { ...o, paymentStatus, upiRef: upiRef !== undefined ? upiRef : o.upiRef }
+          : o
       )
     );
 
@@ -818,59 +863,199 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...(upiRef !== undefined ? { upi_ref: upiRef || null } : {}),
     });
 
-    showToast(
-      paymentStatus === 'paid'
-        ? lang === 'hi'
-          ? `ऑर्डर ${orderId} का भुगतान PAID मार्क हुआ ✓`
-          : `Order ${orderId} marked PAID ✓`
-        : lang === 'hi'
-        ? `पेमेंट स्टेटस अपडेट हुआ।`
-        : `Payment status updated.`
-    );
+    showToast(`Payment status updated (${paymentStatus.replace('_', ' ')})`);
   };
 
-  const advanceOrderStage = (orderId: string) => {
-    const flow: OrderStage[] = ['placed', 'packed', 'out_for_delivery', 'delivered'];
+  // Customer rates Delivery Boy (1-5 stars + optional feedback)
+  const rateDeliveryBoy = async (orderId: string, rating: number, feedback?: string) => {
     const target = orders.find((o) => o.id === orderId);
-    if (!target) return;
-    const currentIndex = flow.indexOf(target.stage);
-    if (currentIndex < 0 || currentIndex >= flow.length - 1) return;
-    const nextStage = flow[currentIndex + 1];
-    void updateOrderStage(orderId, nextStage);
-  };
-
-  const setPhotoOrderBill = async (orderId: string, billAmount: number) => {
-    const cleanBill = Math.max(0, Math.round(billAmount));
-    const target = orders.find((o) => o.id === orderId);
-    const fee = target?.deliveryFee ?? 0;
-    const nextTotal = cleanBill + fee;
+    const dpId = target?.deliveryPartnerId ?? target?.rider?.id ?? null;
 
     setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
-          ? {
-              ...order,
-              subtotal: cleanBill,
-              total: cleanBill + order.deliveryFee,
-            }
-          : order
+      prev.map((o) =>
+        o.id === orderId
+          ? { ...o, deliveryBoyRating: rating, deliveryBoyFeedback: feedback?.trim() || null }
+          : o
       )
     );
 
-    const res = await updateOrderInSupabase(orderId, {
-      subtotal: cleanBill,
-      total: nextTotal,
+    const res = await submitDeliveryBoyRatingInSupabase({
+      orderId,
+      deliveryPartnerId: dpId,
+      rating,
+      feedback,
     });
 
+    if (dpId) {
+      setDeliveryPartners((prev) =>
+        prev.map((dp) => {
+          if (dp.id !== dpId) return dp;
+          if (res.ok && res.avgRating !== undefined && res.totalRatings !== undefined) {
+            return { ...dp, avgRating: res.avgRating, totalRatings: res.totalRatings };
+          }
+          const nextTotal = dp.totalRatings + 1;
+          const nextAvg = Number(((dp.avgRating * dp.totalRatings + rating) / nextTotal).toFixed(2));
+          return { ...dp, avgRating: nextAvg, totalRatings: nextTotal };
+        })
+      );
+    }
+
     showToast(
-      res.ok
-        ? lang === 'hi'
-          ? `फोटो ऑर्डर बिल ₹${nextTotal} सेव व सिंक हो गया!`
-          : `Final bill ₹${nextTotal} saved & synced!`
-        : lang === 'hi'
-        ? `फोटो ऑर्डर बिल ₹${nextTotal} अपडेट हो गया!`
-        : `Final bill ₹${nextTotal} updated!`
+      lang === 'hi' ? 'आपकी रेटिंग के लिए धन्यवाद! ⭐' : 'Thanks for rating your delivery partner! ⭐'
     );
+  };
+
+  // Delivery Boy rates Customer + Auto-Defaulter Rule
+  const submitDeliveryCustomerRating = async (params: {
+    orderId: string;
+    deliveryPartnerId: string;
+    rating: number;
+    reason: string;
+    nextStatus: 'delivered' | 'cancelled';
+  }) => {
+    const order = orders.find((o) => o.id === params.orderId);
+    if (!order) return;
+
+    const cleanPhone = order.customerPhone.replace(/\D/g, '').slice(-10);
+    const ts = nowTimeString();
+    const nextTimestamps: Partial<Record<OrderStatus, string>> = {
+      ...order.stageTimestamps,
+      [params.nextStatus]: ts,
+    };
+
+    // Optimistic local state + Auto-Defaulter Rule
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === params.orderId
+          ? { ...o, status: params.nextStatus, stageTimestamps: nextTimestamps }
+          : o
+      )
+    );
+
+    const localRating: CustomerRating = {
+      id: `cr-${Date.now()}`,
+      orderId: params.orderId,
+      customerPhone: cleanPhone,
+      deliveryPartnerId: params.deliveryPartnerId,
+      rating: params.rating,
+      reason: params.reason.trim(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextRatingsForCustomer = [
+      ...customerRatings.filter((r) => r.customerPhone === cleanPhone),
+      localRating,
+    ];
+    const calcTotal = nextRatingsForCustomer.length;
+    const calcAvg = Number(
+      (nextRatingsForCustomer.reduce((s, r) => s + r.rating, 0) / calcTotal).toFixed(2)
+    );
+    const existingCust = customers.find((c) => c.phone === cleanPhone);
+    const autoFlag =
+      params.rating <= 2 || calcAvg < 2.5 || Boolean(existingCust?.isDefaulter);
+    const autoReason =
+      params.rating <= 2 || calcAvg < 2.5
+        ? params.reason.trim()
+        : existingCust?.defaulterReason ?? null;
+
+    setCustomerRatings((prev) => [localRating, ...prev]);
+    setCustomers((prev) => {
+      const updatedProfile: CustomerProfile = {
+        phone: cleanPhone,
+        name: order.customerName,
+        avgRating: calcAvg,
+        totalRatings: calcTotal,
+        isDefaulter: autoFlag,
+        defaulterReason: autoReason,
+        updatedAt: new Date().toISOString(),
+      };
+      const exists = prev.some((c) => c.phone === cleanPhone);
+      return exists
+        ? prev.map((c) => (c.phone === cleanPhone ? updatedProfile : c))
+        : [updatedProfile, ...prev];
+    });
+
+    const res = await submitCustomerRatingInSupabase({
+      orderId: params.orderId,
+      customerPhone: cleanPhone,
+      customerName: order.customerName,
+      deliveryPartnerId: params.deliveryPartnerId,
+      rating: params.rating,
+      reason: params.reason,
+      nextStatus: params.nextStatus,
+      stageTimestamps: nextTimestamps,
+    });
+
+    if (res.customer) {
+      setCustomers((prev) =>
+        prev.map((c) => (c.phone === cleanPhone ? res.customer! : c))
+      );
+    }
+
+    showToast(
+      autoFlag
+        ? `Order ${params.nextStatus}. Customer flagged as DEFAULTER (COD blocked).`
+        : `Order marked ${params.nextStatus} & customer rated ${params.rating}★`
+    );
+  };
+
+  const toggleCustomerDefaulter = async (
+    phone: string,
+    name: string,
+    isDefaulter: boolean,
+    reason?: string
+  ) => {
+    const clean = phone.replace(/\D/g, '').slice(-10);
+    setCustomers((prev) => {
+      const exists = prev.some((c) => c.phone === clean);
+      if (exists) {
+        return prev.map((c) =>
+          c.phone === clean
+            ? {
+                ...c,
+                isDefaulter,
+                defaulterReason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
+              }
+            : c
+        );
+      }
+      return [
+        {
+          phone: clean,
+          name,
+          avgRating: isDefaulter ? 1.5 : 5.0,
+          totalRatings: 0,
+          isDefaulter,
+          defaulterReason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
+        },
+        ...prev,
+      ];
+    });
+
+    await setCustomerDefaulterInSupabase(clean, name, isDefaulter, reason);
+    showToast(
+      isDefaulter
+        ? `Customer ${clean} flagged as DEFAULTER (COD disabled).`
+        : `Customer ${clean} unflagged (COD enabled).`
+    );
+  };
+
+  // Store & Menu mutations
+  const toggleStoreOpen = async (storeId: string) => {
+    const target = stores.find((s) => s.id === storeId);
+    const nextOpen = target ? !target.isOpen : true;
+    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, isOpen: nextOpen } : s)));
+    await toggleStoreOpenInSupabase(storeId, nextOpen);
+    showToast(nextOpen ? 'Store is now OPEN 🟢' : 'Store is now CLOSED 🔴');
+  };
+
+  const saveStore = async (store: Store) => {
+    setStores((prev) => {
+      const exists = prev.some((s) => s.id === store.id);
+      return exists ? prev.map((s) => (s.id === store.id ? store : s)) : [...prev, store];
+    });
+    await upsertStoreInSupabase(store);
+    showToast(`${store.name.en} saved!`);
   };
 
   const saveProduct = async (
@@ -878,6 +1063,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
     const normalized: Product = {
       ...product,
+      storeId: product.storeId || activeCafeStore.id,
       inStock: product.inStock !== false,
     };
 
@@ -889,96 +1075,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     const res = await upsertProductInSupabase(normalized);
-    showToast(
-      res.ok
-        ? lang === 'hi'
-          ? `${normalized.name.hi} Supabase में सेव हो गया!`
-          : `${normalized.name.en} saved to Supabase!`
-        : res.errorMessage
-        ? `Saved locally (${res.errorMessage})`
-        : lang === 'hi'
-        ? `${normalized.name.hi} सेव हो गया!`
-        : `${normalized.name.en} saved!`
-    );
+    showToast(`${normalized.name.en} saved!`);
     return res;
   };
 
-  const deleteProduct = async (
-    productId: string
-  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+  const deleteProduct = async (productId: string): Promise<{ ok: boolean }> => {
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setCart((prev) => prev.filter((c) => c.productId !== productId));
-
     const res = await deleteProductInSupabase(productId);
-    showToast(
-      res.ok
-        ? lang === 'hi'
-          ? 'प्रोडक्ट Supabase से हटा दिया गया।'
-          : 'Product deleted from Supabase.'
-        : lang === 'hi'
-        ? 'प्रोडक्ट हटा दिया गया।'
-        : 'Product deleted.'
-    );
+    showToast('Menu item deleted.');
     return res;
   };
 
-  const toggleProductStock = async (
-    productId: string
-  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+  const toggleProductStock = async (productId: string): Promise<{ ok: boolean }> => {
     const existing = products.find((p) => p.id === productId);
-    const nextInStock = existing ? existing.inStock === false : true;
-
+    const nextInStock = existing ? !existing.inStock : true;
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, inStock: nextInStock } : p))
     );
-
     const res = await toggleProductStockInSupabase(productId, nextInStock);
-    showToast(
-      nextInStock
-        ? lang === 'hi'
-          ? 'प्रोडक्ट स्टॉक में उपलब्ध है।'
-          : 'Marked In Stock.'
-        : lang === 'hi'
-        ? 'प्रोडक्ट आउट-ऑफ-स्टॉक किया गया।'
-        : 'Marked Out of Stock.'
-    );
+    showToast(nextInStock ? 'Marked Available' : 'Marked Out of Stock');
     return res;
   };
 
-  const registerShop = (
-    data: Omit<ShopRegistration, 'id' | 'submittedAt'>
-  ): ShopRegistration => {
-    const entry: ShopRegistration = {
-      ...data,
-      id: generateId('SHOP'),
-      submittedAt: nowTimeString(),
+  // Delivery Partner mutations (/admin)
+  const saveDeliveryPartner = async (
+    partner: Omit<DeliveryPartner, 'id'> & { id?: string }
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const res = await upsertDeliveryPartnerInSupabase(partner);
+    const saved: DeliveryPartner = res.data ?? {
+      id: partner.id || `local-dp-${Date.now()}`,
+      name: partner.name,
+      phone: partner.phone,
+      passcode: partner.passcode,
+      avgRating: partner.avgRating,
+      totalRatings: partner.totalRatings,
+      isActive: partner.isActive,
     };
-    setShopRegistrations((prev) => [entry, ...prev]);
-    showToast(
-      lang === 'hi'
-        ? `दुकान रजिस्टर हो गई! आईडी: ${entry.id}`
-        : `Shop registered! Ref ID: ${entry.id}`
-    );
-    return entry;
+
+    setDeliveryPartners((prev) => {
+      const exists = prev.some((p) => p.id === saved.id || p.phone === saved.phone);
+      return exists
+        ? prev.map((p) => (p.id === saved.id || p.phone === saved.phone ? saved : p))
+        : [saved, ...prev];
+    });
+
+    showToast(`Delivery partner ${saved.name} saved!`);
+    return { ok: true };
   };
 
-  const applyDeliveryPartner = (
-    data: Omit<DeliveryPartnerApplication, 'id' | 'submittedAt'>
-  ): DeliveryPartnerApplication => {
-    const entry: DeliveryPartnerApplication = {
-      ...data,
-      id: generateId('RIDER'),
-      submittedAt: nowTimeString(),
-    };
-    setDeliveryApplications((prev) => [entry, ...prev]);
-    showToast(
-      lang === 'hi'
-        ? `डिलीवरी पार्टनर आवेदन प्राप्त हुआ! आईडी: ${entry.id}`
-        : `Delivery partner application submitted! Ref: ${entry.id}`
-    );
-    return entry;
+  const deleteDeliveryPartner = async (partnerId: string): Promise<{ ok: boolean }> => {
+    setDeliveryPartners((prev) => prev.filter((p) => p.id !== partnerId));
+    const res = await deleteDeliveryPartnerInSupabase(partnerId);
+    showToast('Delivery partner removed.');
+    return res;
   };
 
+  // 2-Step Auth helpers
   const isPhoneVerified = (phone: string) => {
     const clean = phone.replace(/\D/g, '');
     if (clean.length === 10 && security.verifiedPhone === clean) return true;
@@ -995,9 +1148,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveChallenge(challenge);
   };
 
-  const closeTwoStepChallenge = () => {
-    setActiveChallenge(null);
-  };
+  const closeTwoStepChallenge = () => setActiveChallenge(null);
 
   const completeTwoStepVerification = (verifiedIdentifier: string) => {
     const callback = activeChallenge?.onSuccess;
@@ -1010,35 +1161,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       verifiedAt: nowTimeString(),
     }));
     if (isPhone) {
-      setSavedCustomer((prev) => ({
-        ...prev,
-        phone: prev.phone || cleanPhone,
-      }));
+      setSavedCustomer((prev) => ({ ...prev, phone: prev.phone || cleanPhone }));
     }
     setActiveChallenge(null);
-    showToast(
-      lang === 'hi'
-        ? `${isPhone ? `+91 ${cleanPhone}` : verifiedIdentifier} का वेरिफिकेशन पूरा हुआ!`
-        : `Verification complete for ${isPhone ? `+91 ${cleanPhone}` : verifiedIdentifier}!`
-    );
+    showToast(`Verified: ${isPhone ? `+91 ${cleanPhone}` : verifiedIdentifier}`);
     if (callback) callback(verifiedIdentifier);
   };
 
   const signOutAuth = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
+    if (supabase) await supabase.auth.signOut();
     setAuthUser(null);
-    setSecurity((prev) => ({
-      ...prev,
-      verifiedPhone: null,
-      verifiedAt: null,
-    }));
-    showToast(
-      lang === 'hi'
-        ? 'साइन आउट हो गया। अगले ऑर्डर पर 2-स्टेप वेरिफिकेशन लगेगा।'
-        : 'Signed out cleanly. Next order will require verification.'
-    );
+    setSecurity((prev) => ({ ...prev, verifiedPhone: null, verifiedAt: null }));
+    showToast('Signed out.');
   };
 
   const clearVerifiedSession = async () => {
@@ -1046,39 +1180,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleTwoStepEnabled = () => {
-    setSecurity((prev) => {
-      const next = !prev.twoStepEnabled;
-      showToast(
-        next
-          ? lang === 'hi'
-            ? '2-स्टेप सुरक्षा चालू हो गई!'
-            : '2-Step Verification enabled!'
-          : lang === 'hi'
-          ? '2-स्टेप सुरक्षा बंद की गई।'
-          : '2-Step Verification paused.'
-      );
-      return { ...prev, twoStepEnabled: next };
-    });
+    setSecurity((prev) => ({ ...prev, twoStepEnabled: !prev.twoStepEnabled }));
   };
 
   const toggleRequireOtpEveryOrder = () => {
-    setSecurity((prev) => ({
-      ...prev,
-      requireOtpEveryOrder: !prev.requireOtpEveryOrder,
-    }));
+    setSecurity((prev) => ({ ...prev, requireOtpEveryOrder: !prev.requireOtpEveryOrder }));
   };
 
   const updateSecurityPin = (pin: string | null) => {
     setSecurity((prev) => ({ ...prev, securityPin: pin }));
-    showToast(
-      pin
-        ? lang === 'hi'
-          ? '4-अंक सिक्योरिटी PIN सेव हो गया!'
-          : '4-digit Security PIN saved!'
-        : lang === 'hi'
-        ? 'सिक्योरिटी PIN हटा दिया गया।'
-        : 'Security PIN removed.'
-    );
+    showToast(pin ? '4-digit Security PIN saved!' : 'Security PIN removed.');
   };
 
   const openAccountVerification = () => {
@@ -1095,18 +1206,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         lang,
-        setLang,
-        toggleLang,
+        setLang: (next) => setLangState(next),
+        toggleLang: () => setLangState((prev) => (prev === 'en' ? 'hi' : 'en')),
         locations,
         stores,
+        activeCafeStore,
         products,
+        deliveryPartners,
+        customers,
+        customerRatings,
         defaultLocationId,
         isLoadingCatalog,
         catalogSource,
         getLocationById,
-        getMappedStoreFor,
-        getMappedStoresList,
-        getDistanceForStore,
+        getCustomerByPhone,
+        checkCustomerDefaulter,
         selectedVillageId,
         hasChosenVillage,
         currentVillage,
@@ -1115,9 +1229,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setVillageModalOpen,
         activeTab,
         setActiveTab,
-        selectedCategory,
-        setSelectedCategory,
-        openCategory,
         searchQuery,
         setSearchQuery,
         cart,
@@ -1131,23 +1242,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         grandTotal,
         amountForFreeDelivery,
         orders,
+        latestIncomingOrder,
+        dismissIncomingOrder: () => setLatestIncomingOrder(null),
         isSubmittingOrder,
         activeTrackerOrderId,
         setActiveTrackerOrderId,
         placeCartOrder,
-        placePhotoOrder,
-        advanceOrderStage,
-        updateOrderStage,
+        updateOrderStatus,
+        assignOrderDeliveryPartner,
+        assignOrderStore,
         updateOrderPaymentStatus,
-        setPhotoOrderBill,
         refreshOrdersFromSupabase,
+        rateDeliveryBoy,
+        submitDeliveryCustomerRating,
+        toggleCustomerDefaulter,
+        toggleStoreOpen,
+        saveStore,
         saveProduct,
         deleteProduct,
         toggleProductStock,
-        shopRegistrations,
-        deliveryApplications,
-        registerShop,
-        applyDeliveryPartner,
+        saveDeliveryPartner,
+        deleteDeliveryPartner,
         toast,
         showToast,
         savedCustomer,

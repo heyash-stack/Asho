@@ -1,38 +1,41 @@
 import React from 'react';
-import { Clock, Minus, Plus, ShieldAlert } from 'lucide-react';
+import { Clock, Minus, Plus } from 'lucide-react';
 import { Product } from '../types';
 import { useApp } from '../context/AppContext';
 import { t } from '../data/translations';
 
 interface ProductCardProps {
   product: Product;
-  compact?: boolean;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = false }) => {
-  const { lang, selectedVillageId, getItemQty, addToCart, decrementCart, getMappedStoreFor } =
-    useApp();
+export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
+  const { lang, activeCafeStore, currentVillage, getItemQty, addToCart, decrementCart } = useApp();
   const qty = getItemQty(product.id);
-  const store = getMappedStoreFor(selectedVillageId, product.category);
   const discountPct =
     product.mrp > product.price
       ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
       : 0;
+  const isClosed = !activeCafeStore.isOpen;
 
   return (
-    <div
-      className={`bg-white rounded-2xl border border-slate-200/90 p-2.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300 transition ${
-        compact ? 'w-[152px] shrink-0' : 'w-full'
-      }`}
-    >
+    <div className="bg-white rounded-2xl border border-slate-200/90 p-2.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300 transition w-full">
       <div>
-        {/* Visual Box */}
+        {/* Image or Crisp Emoji Box */}
         <div
-          className={`relative rounded-xl ${product.bgTint} h-24 flex items-center justify-center overflow-hidden mb-2`}
+          className={`relative rounded-xl ${product.bgTint} h-28 flex items-center justify-center overflow-hidden mb-2`}
         >
-          <span className="text-4xl select-none drop-shadow-xs" role="img" aria-label={product.name.en}>
-            {product.emoji}
-          </span>
+          {product.imageUrl ? (
+            <img
+              src={product.imageUrl}
+              alt={product.name.en}
+              loading="lazy"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span className="text-4xl select-none drop-shadow-xs" role="img" aria-label={product.name.en}>
+              {product.emoji}
+            </span>
+          )}
 
           {discountPct > 0 && (
             <span className="absolute top-1.5 left-1.5 bg-emerald-600 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-md shadow-xs">
@@ -40,22 +43,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
             </span>
           )}
 
-          {product.rxRequired ? (
-            <span className="absolute top-1.5 right-1.5 bg-purple-600 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-md flex items-center gap-0.5">
-              <ShieldAlert className="w-2.5 h-2.5" />
-              Rx
-            </span>
-          ) : product.tag ? (
-            <span className="absolute bottom-1.5 left-1.5 bg-white/90 backdrop-blur-xs text-slate-800 text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-slate-200/70">
-              {product.tag[lang]}
-            </span>
-          ) : null}
+          <span className="absolute bottom-1.5 left-1.5 bg-white/90 backdrop-blur-xs text-slate-800 text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-slate-200/70">
+            {product.category}
+          </span>
         </div>
 
         {/* ETA Pill */}
         <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md mb-1">
           <Clock className="w-2.5 h-2.5 text-emerald-600" />
-          <span>{store.etaMins}</span>
+          <span>{currentVillage.etaRange}</span>
         </div>
 
         {/* Title & Unit */}
@@ -67,7 +63,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
         </p>
       </div>
 
-      {/* Price + ADD button */}
+      {/* Price + ADD Stepper */}
       <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
         <div>
           <div className="text-sm font-extrabold text-slate-900 leading-none">
@@ -83,10 +79,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
         {qty === 0 ? (
           <button
             type="button"
+            disabled={isClosed}
             onClick={() => addToCart(product.id)}
-            className="px-3.5 py-1.5 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 hover:bg-emerald-600 hover:text-white text-emerald-700 font-extrabold text-xs tracking-wide transition active:scale-95"
+            className="px-3.5 py-1.5 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 hover:bg-emerald-600 hover:text-white disabled:opacity-45 disabled:hover:bg-emerald-50 disabled:hover:text-emerald-700 text-emerald-700 font-extrabold text-xs tracking-wide transition active:scale-95"
           >
-            {t('add', lang)}
+            {isClosed ? (lang === 'hi' ? 'बंद' : 'CLOSED') : t('add', lang)}
           </button>
         ) : (
           <div className="inline-flex items-center bg-emerald-600 text-white rounded-xl overflow-hidden shadow-xs">

@@ -52,15 +52,15 @@ export default defineConfig({
         ],
         shortcuts: [
           {
-            name: 'Order via Photo (Parchi / Rx)',
-            short_name: 'Photo Order',
-            url: '/photo-order',
+            name: 'Order from Asho Cafe',
+            short_name: 'Cafe Menu',
+            url: '/menu',
             icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }],
           },
           {
-            name: 'Browse Categories',
-            short_name: 'Categories',
-            url: '/categories',
+            name: 'My Live Orders',
+            short_name: 'My Orders',
+            url: '/account',
             icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }],
           },
         ],

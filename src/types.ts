@@ -2,9 +2,17 @@ export type Language = 'en' | 'hi';
 
 export type CategoryId = 'kirana' | 'medicines' | 'food' | 'fashion';
 
-export type AppTab = 'home' | 'categories' | 'photo' | 'cart' | 'account';
+export type CafeMenuCategory = 'Beverages' | 'Snacks' | 'Fast Food' | 'Cold Drinks' | 'Combos';
 
-export type OrderStage = 'placed' | 'packed' | 'out_for_delivery' | 'delivered';
+export type AppTab = 'home' | 'menu' | 'cart' | 'account';
+
+export type OrderStatus =
+  | 'pending'
+  | 'accepted'
+  | 'preparing'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
 
 export type PaymentMode = 'cod' | 'upi';
 
@@ -24,7 +32,7 @@ export interface Village {
   deliveryFee: number;
   freeDeliveryAbove: number;
   hubName: BilingualText;
-  mappedStores: Record<CategoryId, string>; // Maps each category to the nearest partner Store ID
+  mappedStores: Record<CategoryId, string>;
   defaultRider: {
     name: string;
     phone: string;
@@ -34,16 +42,18 @@ export interface Village {
 
 export interface Store {
   id: string;
-  category: CategoryId;
+  category: string;
   name: BilingualText;
   ownerName: string;
+  ownerEmail?: string;
+  passcode?: string;
   address: BilingualText;
   phone: string;
   whatsapp: string;
   rating: number;
   reviewsCount: number;
   etaMins: string;
-  distanceByVillage: Record<string, string>; // e.g., { "town-center": "0.4 km" }
+  distanceByVillage: Record<string, string>;
   isOpen: boolean;
   verified: boolean;
   badge?: BilingualText;
@@ -51,19 +61,50 @@ export interface Store {
 
 export interface Product {
   id: string;
-  category: CategoryId;
+  storeId: string;
+  category: string; // e.g., 'Beverages', 'Snacks', 'Fast Food', 'Cold Drinks'
   name: BilingualText;
   unit: BilingualText;
   price: number;
   mrp: number;
   emoji: string;
+  imageUrl?: string;
   bgTint: string;
   tag?: BilingualText;
-  isUrgent?: boolean;
-  rxRequired?: boolean;
   isBestseller?: boolean;
-  inStock?: boolean;
+  inStock: boolean;
   searchKeywords: string[];
+}
+
+export interface DeliveryPartner {
+  id: string;
+  name: string;
+  phone: string;
+  passcode: string;
+  avgRating: number;
+  totalRatings: number;
+  isActive: boolean;
+  createdAt?: string;
+}
+
+export interface CustomerProfile {
+  phone: string;
+  name: string;
+  avgRating: number;
+  totalRatings: number;
+  isDefaulter: boolean;
+  defaulterReason?: string | null;
+  updatedAt?: string;
+}
+
+export interface CustomerRating {
+  id: string;
+  orderId: string;
+  customerPhone: string;
+  deliveryPartnerId: string;
+  rating: number;
+  reason: string;
+  createdAt: string;
 }
 
 export interface CartItem {
@@ -77,7 +118,7 @@ export interface OrderItemSnapshot {
   unit: BilingualText;
   price: number;
   quantity: number;
-  category: CategoryId;
+  category: string;
   storeId: string;
   storeName: BilingualText;
   storePhone: string;
@@ -86,7 +127,11 @@ export interface OrderItemSnapshot {
 export interface Order {
   id: string;
   createdAt: string;
-  type: 'cart' | 'photo';
+  createdAtIso?: string;
+  storeId: string;
+  storeName: BilingualText;
+  storePhone: string;
+  deliveryPartnerId?: string | null;
   villageId: string;
   villageName: BilingualText;
   customerName: string;
@@ -95,61 +140,30 @@ export interface Order {
   paymentMode: PaymentMode;
   paymentStatus: PaymentStatus;
   upiRef?: string;
-  stage: OrderStage;
-  stageTimestamps: Partial<Record<OrderStage, string>>;
+  status: OrderStatus;
+  stageTimestamps: Partial<Record<OrderStatus, string>>;
   items: OrderItemSnapshot[];
   subtotal: number;
   deliveryFee: number;
   total: number;
   etaRange: string;
-  rider: {
+  rider?: {
+    id?: string;
     name: string;
     phone: string;
-    vehicle: BilingualText;
-  };
-  // Photo order specific fields
-  photoOrder?: {
-    orderKind: 'kirana_parchi' | 'rx_prescription';
-    imageDataUrl: string;
-    publicImageUrl?: string;
-    storagePath?: string;
-    fileName: string;
-    note: string;
-    storeId: string;
-    storeName: BilingualText;
-    storePhone: string;
-  };
+  } | null;
+  deliveryBoyRating?: number | null;
+  deliveryBoyFeedback?: string | null;
 }
 
-export interface ShopRegistration {
-  id: string;
-  submittedAt: string;
-  shopName: string;
-  ownerName: string;
-  phone: string;
-  villageId: string;
-  category: CategoryId;
-  landmark: string;
-}
-
-export interface DeliveryPartnerApplication {
-  id: string;
-  submittedAt: string;
-  fullName: string;
-  phone: string;
-  villageId: string;
-  vehicle: 'bike' | 'scooter' | 'cycle' | 'erickshaw';
-  shift: 'full_time' | 'part_time';
-}
-
-export type TwoStepPurpose = 'account' | 'order' | 'photo_order' | 'partner';
+export type TwoStepPurpose = 'account' | 'order';
 
 export interface SecurityState {
   twoStepEnabled: boolean;
   requireOtpEveryOrder: boolean;
   verifiedPhone: string | null;
   verifiedAt: string | null;
-  securityPin: string | null; // Optional 4-digit 2nd-factor PIN
+  securityPin: string | null;
 }
 
 export interface TwoStepChallenge {

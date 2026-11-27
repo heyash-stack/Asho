@@ -19,14 +19,23 @@ export const TopBar: React.FC = () => {
     openAccountVerification,
   } = useApp();
 
+  // Role panels (/shop, /delivery, /admin) render their own minimal dedicated headers
+  if (
+    pathname.startsWith('/shop') ||
+    pathname.startsWith('/delivery') ||
+    pathname.startsWith('/admin')
+  ) {
+    return null;
+  }
+
   const isSignedInOrVerified = Boolean(authUser || security.verifiedPhone);
-  const showSearch = pathname === '/' || pathname === '/categories';
+  const showSearch = pathname === '/' || pathname === '/menu';
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
       <div className="px-3.5 pt-2.5 pb-2.5">
         <div className="flex items-center justify-between gap-2">
-          {/* Location Pill */}
+          {/* Location Selector Pill */}
           <button
             type="button"
             onClick={() => setVillageModalOpen(true)}
@@ -42,12 +51,12 @@ export const TopBar: React.FC = () => {
                   {currentVillage.etaRange}
                 </span>
                 <span className="text-[10px] text-slate-400">•</span>
-                <span className="text-[10px] font-semibold text-slate-500 truncate">
-                  {t('brandName', lang)}
+                <span className="text-[10px] font-bold text-slate-500 truncate">
+                  {t('brandName', lang)} Cafe
                 </span>
               </div>
               <div className="flex items-center gap-1">
-                <span className="text-sm font-extrabold text-slate-900 truncate max-w-[185px] sm:max-w-[215px]">
+                <span className="text-sm font-extrabold text-slate-900 truncate max-w-[180px] sm:max-w-[215px]">
                   {currentVillage.name[lang]}
                 </span>
                 <ChevronDown className="w-4 h-4 text-slate-600 shrink-0 group-hover:translate-y-0.5 transition" />
@@ -55,7 +64,7 @@ export const TopBar: React.FC = () => {
             </div>
           </button>
 
-          {/* Right Controls: 2FA Shield + Language Toggle */}
+          {/* Right Controls: OTP Shield + Language Toggle */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -64,10 +73,10 @@ export const TopBar: React.FC = () => {
                 authUser
                   ? `Signed in: ${authUser.email || authUser.phone}`
                   : security.verifiedPhone
-                  ? `2-Step Verified: +91 ${security.verifiedPhone}`
-                  : 'Sign in / Verify with 2-Step Auth'
+                  ? `OTP Verified: +91 ${security.verifiedPhone}`
+                  : 'Sign in / Verify with OTP'
               }
-              aria-label="2-Step Verification status"
+              aria-label="OTP Verification Status"
               className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
                 isSignedInOrVerified
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -95,7 +104,7 @@ export const TopBar: React.FC = () => {
           </div>
         </div>
 
-        {/* Global Search Bar */}
+        {/* Cafe Search Bar */}
         {showSearch && (
           <div className="mt-2.5 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -104,16 +113,20 @@ export const TopBar: React.FC = () => {
               value={searchQuery}
               onFocus={() => {
                 if (pathname === '/' && searchQuery.trim().length > 0) {
-                  navigate('/categories');
+                  navigate('/menu');
                 }
               }}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 if (pathname === '/' && e.target.value.trim().length > 0) {
-                  navigate('/categories');
+                  navigate('/menu');
                 }
               }}
-              placeholder={t('searchPlaceholder', lang)}
+              placeholder={
+                lang === 'hi'
+                  ? 'चाय, कॉफ़ी, मोमोज़, बर्गर, मैगी खोजें...'
+                  : 'Search chai, coffee, momos, burger, maggi...'
+              }
               className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-100/90 border border-slate-200/80 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
             />
             {searchQuery && (
