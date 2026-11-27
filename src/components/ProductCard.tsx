@@ -2,7 +2,6 @@ import React from 'react';
 import { Clock, Minus, Plus, ShieldAlert } from 'lucide-react';
 import { Product } from '../types';
 import { useApp } from '../context/AppContext';
-import { getMappedStore } from '../data/locations';
 import { t } from '../data/translations';
 
 interface ProductCardProps {
@@ -11,9 +10,10 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = false }) => {
-  const { lang, selectedVillageId, getItemQty, addToCart, decrementCart } = useApp();
+  const { lang, selectedVillageId, getItemQty, addToCart, decrementCart, getMappedStoreFor } =
+    useApp();
   const qty = getItemQty(product.id);
-  const store = getMappedStore(selectedVillageId, product.category);
+  const store = getMappedStoreFor(selectedVillageId, product.category);
   const discountPct =
     product.mrp > product.price
       ? Math.round(((product.mrp - product.price) / product.mrp) * 100)

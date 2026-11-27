@@ -3,7 +3,9 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  CloudUpload,
   FileImage,
+  Loader2,
   MessageCircle,
   ShieldCheck,
   Sparkles,
@@ -12,7 +14,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getMappedStore, getStoreDistance, VILLAGES } from '../data/locations';
+import { uploadPhotoOrderImage } from '../lib/supabaseService';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { PaymentMode } from '../types';
 import { t } from '../data/translations';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
@@ -55,9 +58,13 @@ function createSampleParchiDataUrl(kind: 'kirana_parchi' | 'rx_prescription'): s
 export const PhotoOrderScreen: React.FC = () => {
   const {
     lang,
+    locations,
+    getMappedStoreFor,
+    getDistanceForStore,
     selectedVillageId,
     savedCustomer,
     placePhotoOrder,
+    isSubmittingOrder,
     showToast,
     isPhoneVerified,
     needsOtpForOrder,
@@ -72,9 +79,11 @@ export const PhotoOrderScreen: React.FC = () => {
   useEffect(() => {
     setVillageId(selectedVillageId);
   }, [selectedVillageId]);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [note, setNote] = useState<string>('');
+  const [isUploadingImage, setIsUploadingImage] = useState<boolean>(false);
 
   const [customerName, setCustomerName] = useState<string>(savedCustomer.name);
   const [customerPhone, setCustomerPhone] = useState<string>(savedCustomer.phone);
@@ -82,11 +91,11 @@ export const PhotoOrderScreen: React.FC = () => {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('cod');
   const [error, setError] = useState<string>('');
 
-  const mappedStore = getMappedStore(
+  const mappedStore = getMappedStoreFor(
     villageId,
     orderKind === 'rx_prescription' ? 'medicines' : 'kirana'
   );
-  const distance = getStoreDistance(mappedStore, villageId);
+  const distance = getDistanceForStore(mappedStore, villageId);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -97,6 +106,7 @@ export const PhotoOrderScreen: React.FC = () => {
     }
     const reader = new FileReader();
     reader.onload = () => {
+      setSelectedFile(file);
       setImageDataUrl(String(reader.result || ''));
       setFileName(file.name);
       setError('');
@@ -105,20 +115,49 @@ export const PhotoOrderScreen: React.FC = () => {
   };
 
   const handleUseSample = () => {
-    setImageDataUrl(createSampleParchiDataUrl(orderKind));
-    setFileName(
-      orderKind === 'rx_prescription' ? 'doctor-prescription-sample.png' : 'kirana-parchi-sample.png'
-    );
+    const dataUrl = createSampleParchiDataUrl(orderKind);
+    const sampleName =
+      orderKind === 'rx_prescription' ? 'doctor-prescription-sample.svg' : 'kirana-parchi-sample.svg';
+    const rawSvg = decodeURIComponent(dataUrl.split(',')[1] ?? '');
+    const sampleFile = new File([rawSvg], sampleName, { type: 'image/svg+xml' });
+
+    setSelectedFile(sampleFile);
+    setImageDataUrl(dataUrl);
+    setFileName(sampleName);
     setError('');
     showToast(
       lang === 'hi' ? 'सैंपल पर्ची फोटो लग गई!' : 'Sample parchi image attached for demo!'
     );
   };
 
-  const finalizePhotoOrder = (openWhatsAppAfter: boolean) => {
-    const order = placePhotoOrder({
+  const finalizePhotoOrder = async (openWhatsAppAfter: boolean) => {
+    let publicImageUrl: string | undefined;
+    let storagePath: string | undefined;
+
+    if (selectedFile && isSupabaseConfigured) {
+      setIsUploadingImage(true);
+      try {
+        const uploaded = await uploadPhotoOrderImage(selectedFile, fileName, villageId);
+        if (uploaded.uploadedToStorage && uploaded.publicUrl) {
+          publicImageUrl = uploaded.publicUrl;
+          storagePath = uploaded.storagePath ?? undefined;
+        } else if (uploaded.errorMessage) {
+          showToast(
+            lang === 'hi'
+              ? 'क्लाउड स्टोरेज अपलोड विफल — ऑर्डर लोकल प्रीव्यू के साथ सेव हो रहा है।'
+              : `Storage upload skipped (${uploaded.errorMessage}) — saving order anyway.`
+          );
+        }
+      } finally {
+        setIsUploadingImage(false);
+      }
+    }
+
+    const order = await placePhotoOrder({
       orderKind,
       imageDataUrl,
+      publicImageUrl,
+      storagePath,
       fileName,
       note: note.trim(),
       customerName: customerName.trim(),
@@ -134,12 +173,16 @@ export const PhotoOrderScreen: React.FC = () => {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
 
+    setSelectedFile(null);
     setImageDataUrl('');
     setFileName('');
     setNote('');
   };
 
+  const isProcessing = isUploadingImage || isSubmittingOrder;
+
   const validateAndSubmit = (openWhatsAppAfter: boolean) => {
+    if (isProcessing) return;
     if (!imageDataUrl) {
       setError(
         lang === 'hi'
@@ -174,12 +217,14 @@ export const PhotoOrderScreen: React.FC = () => {
       requestTwoStepVerification({
         phone: customerPhone.trim(),
         purpose: 'photo_order',
-        onSuccess: () => finalizePhotoOrder(openWhatsAppAfter),
+        onSuccess: () => {
+          void finalizePhotoOrder(openWhatsAppAfter);
+        },
       });
       return;
     }
 
-    finalizePhotoOrder(openWhatsAppAfter);
+    void finalizePhotoOrder(openWhatsAppAfter);
   };
 
   return (
@@ -329,6 +374,7 @@ export const PhotoOrderScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setSelectedFile(null);
                   setImageDataUrl('');
                   setFileName('');
                 }}
@@ -423,7 +469,7 @@ export const PhotoOrderScreen: React.FC = () => {
             onChange={(e) => setVillageId(e.target.value)}
             className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
           >
-            {VILLAGES.map((v) => (
+            {locations.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name[lang]} ({v.etaRange})
               </option>
@@ -483,16 +529,35 @@ export const PhotoOrderScreen: React.FC = () => {
         <div className="space-y-2 pt-1">
           <button
             type="button"
+            disabled={isProcessing}
             onClick={() => validateAndSubmit(false)}
-            className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20 transition"
+            className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20 inline-flex items-center justify-center gap-2 transition"
           >
-            {lang === 'hi' ? 'पर्ची ऑर्डर भेजें' : 'Submit Photo Order'}
+            {isProcessing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CloudUpload className="w-4 h-4" />
+            )}
+            <span>
+              {isUploadingImage
+                ? lang === 'hi'
+                  ? 'फोटो क्लाउड पर अपलोड हो रही है...'
+                  : 'Uploading photo to cloud...'
+                : isSubmittingOrder
+                ? lang === 'hi'
+                  ? 'ऑर्डर सेव हो रहा है...'
+                  : 'Saving order...'
+                : lang === 'hi'
+                ? 'पर्ची ऑर्डर भेजें'
+                : 'Submit Photo Order'}
+            </span>
           </button>
 
           <button
             type="button"
+            disabled={isProcessing}
             onClick={() => validateAndSubmit(true)}
-            className="w-full py-3 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5b] active:scale-[0.99] text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-md transition"
+            className="w-full py-3 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5b] disabled:opacity-60 active:scale-[0.99] text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 shadow-md transition"
           >
             <MessageCircle className="w-4 h-4" />
             <span>{t('whatsappDispatchBtn', lang)}</span>

@@ -65,6 +65,21 @@ npm run build
 
 ---
 
+## Supabase Setup (Live Database)
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In **Supabase Dashboard → SQL Editor**, run:
+   - [supabase/schema.sql](supabase/schema.sql) — creates `stores`, `locations`, `products`, `orders`, and `order_items` tables with Row Level Security (RLS) policies.
+   - [supabase/seed.sql](supabase/seed.sql) — seeds all 13 service areas, mapped local partner stores, and the product catalog.
+3. Copy `.env.example` to `.env.local` and set your project credentials:
+   ```env
+   VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+   VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+   ```
+4. Restart `npm run dev` — the app will fetch products and locations live from Supabase and save checkout orders to `orders` and `order_items` (and falls back gracefully to local data if env vars are unset).
+
+---
+
 ## Updating Real Store Names, WhatsApp Numbers & Default Area
 
 All 13 service areas, mapped stores, delivery fees, riders, and WhatsApp numbers are stored in a single centralized file:

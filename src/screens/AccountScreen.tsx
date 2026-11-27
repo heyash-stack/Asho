@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Bike,
   CheckCircle2,
@@ -16,7 +17,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CATEGORIES } from '../data/catalog';
-import { getVillageById, VILLAGES } from '../data/locations';
 import { CategoryId } from '../types';
 import { t } from '../data/translations';
 
@@ -24,6 +24,9 @@ export const AccountScreen: React.FC = () => {
   const {
     lang,
     toggleLang,
+    locations,
+    getLocationById,
+    catalogSource,
     currentVillage,
     setVillageModalOpen,
     orders,
@@ -32,6 +35,9 @@ export const AccountScreen: React.FC = () => {
     deliveryApplications,
     registerShop,
     applyDeliveryPartner,
+    authUser,
+    isAuthLoading,
+    signOutAuth,
     security,
     isPhoneVerified,
     requestTwoStepVerification,
@@ -166,8 +172,19 @@ export const AccountScreen: React.FC = () => {
       <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">
-              {t('brandName', lang)} • {t('brandTagline', lang)}
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide flex items-center gap-1.5">
+              <span>
+                {t('brandName', lang)} • {t('brandTagline', lang)}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
+                  catalogSource === 'supabase'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {catalogSource === 'supabase' ? 'LIVE DB' : 'LOCAL'}
+              </span>
             </p>
             <h1 className="text-base font-extrabold text-slate-900 mt-0.5">
               {lang === 'hi' ? 'मेरा अकाउंट व पार्टनर पोर्टल' : 'My Account & Partner Hub'}
@@ -207,13 +224,27 @@ export const AccountScreen: React.FC = () => {
             </p>
           </button>
         </div>
+
+        {/* Direct Link to /admin Shopkeeper & Admin Console */}
+        <Link
+          to="/admin"
+          className="mt-1 flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white transition"
+        >
+          <div className="flex items-center gap-2">
+            <Store className="w-4 h-4 text-emerald-400" />
+            <span className="text-xs font-extrabold">
+              {lang === 'hi' ? 'दुकानदार / एडमिन पैनल खोलें' : 'Open Shopkeeper / Admin Console'}
+            </span>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-300" />
+        </Link>
       </section>
 
-      {/* 2-Step Verification & Security Panel */}
+      {/* 2-Step Verification & Supabase Auth Account Panel */}
       <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
         <div
           className={`px-4 py-3.5 flex items-center justify-between gap-2 ${
-            security.verifiedPhone
+            authUser || security.verifiedPhone
               ? 'bg-emerald-50 border-b border-emerald-200/80'
               : 'bg-amber-50 border-b border-amber-200/80'
           }`}
@@ -221,29 +252,42 @@ export const AccountScreen: React.FC = () => {
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                security.verifiedPhone
+                authUser || security.verifiedPhone
                   ? 'bg-emerald-600 text-white'
                   : 'bg-amber-500 text-white'
               }`}
             >
-              {security.verifiedPhone ? (
+              {authUser || security.verifiedPhone ? (
                 <ShieldCheck className="w-5 h-5" />
               ) : (
                 <ShieldAlert className="w-5 h-5" />
               )}
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-slate-900">
-                {lang === 'hi' ? '2-स्टेप वेरिफिकेशन (सुरक्षा)' : '2-Step Verification & Security'}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-sm font-extrabold text-slate-900 truncate">
+                  {lang === 'hi' ? 'अकाउंट व 2-स्टेप सुरक्षा' : 'Account & 2-Step Security'}
+                </h2>
+                {authUser && (
+                  <span className="text-[9px] font-extrabold uppercase bg-emerald-600 text-white px-1.5 py-0.5 rounded-full shrink-0">
+                    AUTH
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] font-semibold text-slate-600 truncate">
-                {security.verifiedPhone
+                {isAuthLoading
+                  ? lang === 'hi'
+                    ? 'सेशन जाँचा जा रहा है...'
+                    : 'Checking session...'
+                  : authUser
+                  ? `${authUser.email || authUser.phone || `+91 ${security.verifiedPhone}`}`
+                  : security.verifiedPhone
                   ? lang === 'hi'
                     ? `वेरिफाइड: +91 ${security.verifiedPhone} (${security.verifiedAt})`
                     : `Verified: +91 ${security.verifiedPhone} (${security.verifiedAt})`
                   : lang === 'hi'
-                  ? 'मोबाइल OTP से अपना खाता सुरक्षित करें'
-                  : 'Protect orders & account with 6-digit OTP'}
+                  ? 'Phone OTP या Email से साइन इन करें'
+                  : 'Sign in with Phone OTP or Email'}
               </p>
             </div>
           </div>
@@ -253,13 +297,13 @@ export const AccountScreen: React.FC = () => {
             onClick={openAccountVerification}
             className="shrink-0 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-extrabold transition"
           >
-            {security.verifiedPhone
+            {authUser || security.verifiedPhone
               ? lang === 'hi'
                 ? 'बदलें'
-                : 'Change'
+                : 'Switch'
               : lang === 'hi'
-              ? 'वेरीफाई करें'
-              : 'Verify Now'}
+              ? 'साइन इन'
+              : 'Sign In'}
           </button>
         </div>
 
@@ -399,15 +443,21 @@ export const AccountScreen: React.FC = () => {
             )}
           </div>
 
-          {security.verifiedPhone && (
+          {(authUser || security.verifiedPhone) && (
             <button
               type="button"
-              onClick={clearVerifiedSession}
+              onClick={() => void (authUser ? signOutAuth() : clearVerifiedSession())}
               className="w-full mt-1 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>
-                {lang === 'hi' ? 'वेरिफाइड सेशन लॉक / साइन आउट करें' : 'Lock / Clear Verified Session'}
+                {authUser
+                  ? lang === 'hi'
+                    ? 'साइन आउट करें (Supabase Auth)'
+                    : 'Sign Out (Supabase Auth)'
+                  : lang === 'hi'
+                  ? 'वेरिफाइड सेशन लॉक / साइन आउट करें'
+                  : 'Lock / Clear Verified Session'}
               </span>
             </button>
           )}
@@ -567,7 +617,7 @@ export const AccountScreen: React.FC = () => {
                     onChange={(e) => setShopVillage(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2.5 text-xs font-bold focus:outline-none focus:border-emerald-500"
                   >
-                    {VILLAGES.map((v) => (
+                    {locations.map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.name[lang]}
                       </option>
@@ -632,7 +682,7 @@ export const AccountScreen: React.FC = () => {
                       <div className="min-w-0">
                         <p className="font-extrabold text-emerald-950 truncate">{s.shopName}</p>
                         <p className="text-[10px] text-emerald-700">
-                          {getVillageById(s.villageId).name[lang]} • {s.phone}
+                          {getLocationById(s.villageId).name[lang]} • {s.phone}
                         </p>
                       </div>
                       <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-700">
@@ -683,7 +733,7 @@ export const AccountScreen: React.FC = () => {
                   onChange={(e) => setRiderVillage(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-emerald-500"
                 >
-                  {VILLAGES.map((v) => (
+                  {locations.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name[lang]}
                     </option>
@@ -776,7 +826,7 @@ export const AccountScreen: React.FC = () => {
                       <div className="min-w-0">
                         <p className="font-extrabold text-emerald-950 truncate">{r.fullName}</p>
                         <p className="text-[10px] text-emerald-700">
-                          {getVillageById(r.villageId).name[lang]} • {r.vehicle.toUpperCase()} • {r.phone}
+                          {getLocationById(r.villageId).name[lang]} • {r.vehicle.toUpperCase()} • {r.phone}
                         </p>
                       </div>
                       <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-700">

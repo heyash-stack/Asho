@@ -8,6 +8,8 @@ export type OrderStage = 'placed' | 'packed' | 'out_for_delivery' | 'delivered';
 
 export type PaymentMode = 'cod' | 'upi';
 
+export type PaymentStatus = 'cod_pending' | 'pending' | 'upi_initiated' | 'paid';
+
 export interface BilingualText {
   en: string;
   hi: string;
@@ -60,6 +62,7 @@ export interface Product {
   isUrgent?: boolean;
   rxRequired?: boolean;
   isBestseller?: boolean;
+  inStock?: boolean;
   searchKeywords: string[];
 }
 
@@ -90,6 +93,8 @@ export interface Order {
   customerPhone: string;
   landmark: string;
   paymentMode: PaymentMode;
+  paymentStatus: PaymentStatus;
+  upiRef?: string;
   stage: OrderStage;
   stageTimestamps: Partial<Record<OrderStage, string>>;
   items: OrderItemSnapshot[];
@@ -106,6 +111,8 @@ export interface Order {
   photoOrder?: {
     orderKind: 'kirana_parchi' | 'rx_prescription';
     imageDataUrl: string;
+    publicImageUrl?: string;
+    storagePath?: string;
     fileName: string;
     note: string;
     storeId: string;
@@ -149,5 +156,5 @@ export interface TwoStepChallenge {
   phone: string;
   purpose: TwoStepPurpose;
   allowEditPhone?: boolean;
-  onSuccess: (verifiedPhone: string) => void;
+  onSuccess: (verifiedIdentifier: string) => void;
 }

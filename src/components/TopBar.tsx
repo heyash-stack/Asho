@@ -1,23 +1,26 @@
 import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, Clock, Globe, MapPin, Search, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { t } from '../data/translations';
 
 export const TopBar: React.FC = () => {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
   const {
     lang,
     toggleLang,
     currentVillage,
     setVillageModalOpen,
-    activeTab,
     searchQuery,
     setSearchQuery,
-    setActiveTab,
+    authUser,
     security,
     openAccountVerification,
   } = useApp();
 
-  const showSearch = activeTab === 'home' || activeTab === 'categories';
+  const isSignedInOrVerified = Boolean(authUser || security.verifiedPhone);
+  const showSearch = pathname === '/' || pathname === '/categories';
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
@@ -58,13 +61,15 @@ export const TopBar: React.FC = () => {
               type="button"
               onClick={openAccountVerification}
               title={
-                security.verifiedPhone
+                authUser
+                  ? `Signed in: ${authUser.email || authUser.phone}`
+                  : security.verifiedPhone
                   ? `2-Step Verified: +91 ${security.verifiedPhone}`
-                  : 'Verify mobile number with 2-Step OTP'
+                  : 'Sign in / Verify with 2-Step Auth'
               }
               aria-label="2-Step Verification status"
               className={`w-8 h-8 rounded-xl border flex items-center justify-center transition ${
-                security.verifiedPhone
+                isSignedInOrVerified
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
               }`}
@@ -98,14 +103,14 @@ export const TopBar: React.FC = () => {
               type="text"
               value={searchQuery}
               onFocus={() => {
-                if (activeTab === 'home' && searchQuery.trim().length > 0) {
-                  setActiveTab('categories');
+                if (pathname === '/' && searchQuery.trim().length > 0) {
+                  navigate('/categories');
                 }
               }}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                if (activeTab === 'home' && e.target.value.trim().length > 0) {
-                  setActiveTab('categories');
+                if (pathname === '/' && e.target.value.trim().length > 0) {
+                  navigate('/categories');
                 }
               }}
               placeholder={t('searchPlaceholder', lang)}

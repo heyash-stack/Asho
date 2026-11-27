@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Camera, Clock, MapPin, Phone, ShieldCheck, Star, Store } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CATEGORIES, PRODUCTS } from '../data/catalog';
-import { getMappedStore, getStoreDistance } from '../data/locations';
+import { CATEGORIES } from '../data/catalog';
 import { CategoryId } from '../types';
 import { t } from '../data/translations';
 import { ProductCard } from '../components/ProductCard';
@@ -12,6 +11,9 @@ type SubFilter = 'all' | 'bestsellers' | 'under100';
 export const CategoriesScreen: React.FC = () => {
   const {
     lang,
+    products,
+    getMappedStoreFor,
+    getDistanceForStore,
     selectedVillageId,
     currentVillage,
     selectedCategory,
@@ -24,11 +26,12 @@ export const CategoriesScreen: React.FC = () => {
   const [subFilter, setSubFilter] = useState<SubFilter>('all');
 
   const activeStore =
-    selectedCategory === 'all' ? null : getMappedStore(selectedVillageId, selectedCategory);
+    selectedCategory === 'all' ? null : getMappedStoreFor(selectedVillageId, selectedCategory);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return PRODUCTS.filter((p) => {
+    return products.filter((p) => {
+      if (p.inStock === false) return false;
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
       if (subFilter === 'bestsellers' && !p.isBestseller) return false;
       if (subFilter === 'under100' && p.price > 100) return false;
@@ -40,7 +43,7 @@ export const CategoriesScreen: React.FC = () => {
         p.searchKeywords.some((kw) => kw.toLowerCase().includes(q))
       );
     });
-  }, [selectedCategory, subFilter, searchQuery]);
+  }, [products, selectedCategory, subFilter, searchQuery]);
 
   const catOptions: { id: CategoryId | 'all'; label: string; emoji: string }[] = [
     { id: 'all', label: lang === 'hi' ? 'सभी सामान' : 'All Items', emoji: '✨' },
@@ -118,7 +121,7 @@ export const CategoriesScreen: React.FC = () => {
                 <p className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
                   <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
                   <span className="truncate">
-                    {activeStore.address[lang]} • {getStoreDistance(activeStore, selectedVillageId)}{' '}
+                    {activeStore.address[lang]} • {getDistanceForStore(activeStore, selectedVillageId)}{' '}
                     {t('away', lang)}
                   </span>
                 </p>

@@ -1,17 +1,18 @@
 import React from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ShoppingBag } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const FloatingCartBar: React.FC = () => {
-  const { activeTab, setActiveTab, cartCount, grandTotal, lang } = useApp();
+  const { cartCount, grandTotal, lang } = useApp();
+  const { pathname } = useLocation();
 
-  if (cartCount === 0 || activeTab === 'cart') return null;
+  if (cartCount === 0 || pathname === '/cart' || pathname === '/admin') return null;
 
   return (
     <div className="fixed bottom-[74px] left-1/2 -translate-x-1/2 w-full max-w-[460px] px-3.5 z-30 pointer-events-none">
-      <button
-        type="button"
-        onClick={() => setActiveTab('cart')}
+      <Link
+        to="/cart"
         className="pointer-events-auto w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white rounded-2xl px-4 py-3 shadow-xl shadow-emerald-900/25 flex items-center justify-between transition"
       >
         <div className="flex items-center gap-2.5">
@@ -20,7 +21,14 @@ export const FloatingCartBar: React.FC = () => {
           </div>
           <div className="text-left">
             <p className="text-[11px] font-bold text-emerald-100 leading-none">
-              {cartCount} {cartCount === 1 ? (lang === 'hi' ? 'आइटम' : 'item') : lang === 'hi' ? 'आइटम' : 'items'}
+              {cartCount}{' '}
+              {cartCount === 1
+                ? lang === 'hi'
+                  ? 'आइटम'
+                  : 'item'
+                : lang === 'hi'
+                ? 'आइटम'
+                : 'items'}
             </p>
             <p className="text-sm font-extrabold leading-tight mt-0.5">₹{grandTotal}</p>
           </div>
@@ -30,7 +38,7 @@ export const FloatingCartBar: React.FC = () => {
           <span>{lang === 'hi' ? 'कार्ट देखें' : 'View Cart'}</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </div>
-      </button>
+      </Link>
     </div>
   );
 };

@@ -17,7 +17,8 @@ import { useApp } from '../context/AppContext';
 import { OrderStage } from '../types';
 import { t } from '../data/translations';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
-import { DEFAULT_DISPATCH_WHATSAPP, STORES } from '../data/locations';
+import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
+import { buildUpiIntentUrl, DEFAULT_UPI_ID, DEFAULT_UPI_PAYEE } from '../utils/upi';
 
 const STAGES: {
   id: OrderStage;
@@ -66,6 +67,7 @@ const STAGES: {
 export const OrderTrackerModal: React.FC = () => {
   const {
     lang,
+    stores,
     orders,
     activeTrackerOrderId,
     setActiveTrackerOrderId,
@@ -84,7 +86,7 @@ export const OrderTrackerModal: React.FC = () => {
   const primaryStoreId =
     order.type === 'photo' ? order.photoOrder?.storeId : order.items[0]?.storeId;
   const primaryStoreWhatsapp =
-    (primaryStoreId && STORES[primaryStoreId]?.whatsapp) || DEFAULT_DISPATCH_WHATSAPP;
+    (primaryStoreId && stores[primaryStoreId]?.whatsapp) || DEFAULT_DISPATCH_WHATSAPP;
 
   const handleCopy = async () => {
     try {
@@ -231,10 +233,39 @@ export const OrderTrackerModal: React.FC = () => {
                 <Store className="w-3.5 h-3.5 text-emerald-600" />
                 {lang === 'hi' ? 'ऑर्डर विवरण' : 'Order Details'}
               </span>
-              <span className="font-bold text-slate-500">
-                {order.paymentMode === 'cod' ? 'COD' : 'UPI'}
+              <span
+                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                  order.paymentStatus === 'paid'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : order.paymentStatus === 'upi_initiated'
+                    ? 'bg-indigo-100 text-indigo-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {order.paymentMode.toUpperCase()} • {order.paymentStatus.replace('_', ' ')}
               </span>
             </div>
+            {order.upiRef && (
+              <p className="text-[11px] font-semibold text-indigo-700">
+                🧾 UPI Ref / UTR: <span className="font-mono font-bold">{order.upiRef}</span>
+              </p>
+            )}
+            {order.paymentMode === 'upi' && order.paymentStatus !== 'paid' && order.total > 0 && (
+              <a
+                href={buildUpiIntentUrl({
+                  upiId: DEFAULT_UPI_ID,
+                  payeeName: order.items[0]?.storeName.en ?? DEFAULT_UPI_PAYEE,
+                  amount: order.total,
+                  orderRef: order.id,
+                  note: `Asho Order ${order.id}`,
+                })}
+                className="block w-full text-center py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition"
+              >
+                {lang === 'hi'
+                  ? `📲 अभी UPI से ₹${order.total} पेमेंट करें`
+                  : `📲 Pay ₹${order.total} Now via UPI`}
+              </a>
+            )}
 
             {order.type === 'photo' && order.photoOrder ? (
               <div className="space-y-2">
@@ -242,15 +273,55 @@ export const OrderTrackerModal: React.FC = () => {
                   {order.photoOrder.storeName[lang]} ({order.photoOrder.storePhone})
                 </p>
                 <img
-                  src={order.photoOrder.imageDataUrl}
+                  src={order.photoOrder.publicImageUrl ?? order.photoOrder.imageDataUrl}
                   alt="Order parchi"
                   className="w-full max-h-40 object-contain rounded-xl border border-slate-200 bg-slate-50"
                 />
+                {order.photoOrder.publicImageUrl && (
+                  <a
+                    href={order.photoOrder.publicImageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block text-[11px] font-bold text-emerald-700 hover:underline"
+                  >
+                    {lang === 'hi'
+                      ? '🔗 क्लाउड में सेव की गई फोटो खोलें'
+                      : '🔗 Open hosted photo (Supabase Storage)'}
+                  </a>
+                )}
                 {order.photoOrder.note && (
                   <p className="text-[11px] text-slate-600 bg-slate-50 p-2 rounded-lg">
                     {order.photoOrder.note}
                   </p>
                 )}
+                <div className="pt-2 border-t border-slate-100 text-xs space-y-1">
+                  {order.total > 0 ? (
+                    <>
+                      <div className="flex justify-between text-slate-600">
+                        <span>{t('itemsSubtotal', lang)}</span>
+                        <span className="font-bold text-slate-900">₹{order.subtotal}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-600">
+                        <span>{t('deliveryCharge', lang)}</span>
+                        <span className="font-bold text-slate-900">
+                          {order.deliveryFee === 0 ? t('free', lang) : `₹${order.deliveryFee}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between font-extrabold text-emerald-800 pt-1 border-t border-slate-100">
+                        <span>
+                          {lang === 'hi' ? 'अंतिम बिल (दुकान द्वारा)' : 'Final Bill (Confirmed by Store)'}
+                        </span>
+                        <span>₹{order.total}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg">
+                      {lang === 'hi'
+                        ? '⏳ दुकानदार पर्ची देखकर अंतिम बिल (₹) अपडेट कर रहा है...'
+                        : '⏳ Store is reviewing your parchi to confirm the final ₹ bill...'}
+                    </p>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="space-y-1.5 text-xs">

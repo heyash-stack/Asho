@@ -12,6 +12,23 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
       ? 'UPI (PhonePe/GPay)'
       : 'UPI (PhonePe/GPay)';
 
+  const paymentStatusLabel =
+    order.paymentStatus === 'paid'
+      ? isHi
+        ? 'भुगतान पूर्ण (PAID ✓)'
+        : 'PAID ✓'
+      : order.paymentStatus === 'upi_initiated'
+      ? isHi
+        ? 'UPI भुगतान शुरू किया (वेरीफाई करें)'
+        : 'UPI Initiated (Verify)'
+      : order.paymentMode === 'cod'
+      ? isHi
+        ? 'डिलीवरी पर नकद'
+        : 'Pay Cash on Delivery'
+      : isHi
+      ? 'भुगतान बाकी (Pending)'
+      : 'Pending';
+
   if (order.type === 'photo' && order.photoOrder) {
     const kindLabel =
       order.photoOrder.orderKind === 'rx_prescription'
@@ -35,9 +52,13 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
       `📱 *Phone:* ${order.customerPhone}`,
       `📍 *Village:* ${villageLabel}`,
       `🏠 *Landmark:* ${order.landmark}`,
-      `💳 *Payment:* ${paymentLabel}`,
+      `💳 *Payment:* ${paymentLabel} (${paymentStatusLabel})`,
+      order.upiRef ? `🧾 *UPI Ref / UTR:* ${order.upiRef}` : null,
       ``,
       `🖼️ *Attached Photo:* ${order.photoOrder.fileName}`,
+      order.photoOrder.publicImageUrl
+        ? `🔗 *View Photo:* ${order.photoOrder.publicImageUrl}`
+        : null,
       order.photoOrder.note ? `💬 *Note:* ${order.photoOrder.note}` : null,
       ``,
       isHi
@@ -93,10 +114,13 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
     `💰 Subtotal: ₹${order.subtotal}`,
     `🛵 ${deliveryLine}`,
     `✅ *Grand Total: ₹${order.total}*`,
-    `💳 *Payment:* ${paymentLabel}`,
+    `💳 *Payment:* ${paymentLabel} (${paymentStatusLabel})`,
+    order.upiRef ? `🧾 *UPI Ref / UTR:* ${order.upiRef}` : null,
     ``,
     `🚴 *Assigned Rider:* ${order.rider.name} (${order.rider.phone})`,
-  ].join('\n');
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
 }
 
 export function buildWhatsAppUrl(phoneWithCountryCode: string, message: string): string {

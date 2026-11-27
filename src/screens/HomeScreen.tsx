@@ -13,18 +13,17 @@ import {
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CATEGORIES, PRODUCTS } from '../data/catalog';
-import {
-  getMappedStore,
-  getMappedStoresForVillage,
-  getStoreDistance,
-} from '../data/locations';
+import { CATEGORIES } from '../data/catalog';
 import { t } from '../data/translations';
 import { ProductCard } from '../components/ProductCard';
 
 export const HomeScreen: React.FC = () => {
   const {
     lang,
+    products,
+    getMappedStoreFor,
+    getMappedStoresList,
+    getDistanceForStore,
     selectedVillageId,
     currentVillage,
     openCategory,
@@ -33,8 +32,8 @@ export const HomeScreen: React.FC = () => {
     setActiveTrackerOrderId,
   } = useApp();
 
-  const mappedStores = getMappedStoresForVillage(selectedVillageId);
-  const bestsellers = PRODUCTS.filter((p) => p.isBestseller);
+  const mappedStores = getMappedStoresList(selectedVillageId);
+  const bestsellers = products.filter((p) => p.inStock !== false && p.isBestseller);
   const activeOrder = orders.find((o) => o.stage !== 'delivered');
 
   const stageLabels = {
@@ -134,8 +133,8 @@ export const HomeScreen: React.FC = () => {
 
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((cat) => {
-            const store = getMappedStore(selectedVillageId, cat.id);
-            const dist = getStoreDistance(store, selectedVillageId);
+            const store = getMappedStoreFor(selectedVillageId, cat.id);
+            const dist = getDistanceForStore(store, selectedVillageId);
             return (
               <button
                 key={cat.id}
@@ -192,7 +191,7 @@ export const HomeScreen: React.FC = () => {
         <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-3.5 px-3.5">
           {mappedStores.map((store) => {
             const cat = CATEGORIES.find((c) => c.id === store.category)!;
-            const dist = getStoreDistance(store, selectedVillageId);
+            const dist = getDistanceForStore(store, selectedVillageId);
             return (
               <button
                 key={store.id}

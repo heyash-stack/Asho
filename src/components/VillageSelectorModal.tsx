@@ -1,16 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Clock, MapPin, Navigation, Search, Store, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import {
-  DEFAULT_LOCATION_ID,
-  getMappedStoresForVillage,
-  LOCATIONS,
-} from '../data/locations';
 import { t } from '../data/translations';
 
 export const VillageSelectorModal: React.FC = () => {
   const {
     lang,
+    locations,
+    defaultLocationId,
+    getMappedStoresList,
     selectedVillageId,
     selectVillage,
     isVillageModalOpen,
@@ -29,20 +27,20 @@ export const VillageSelectorModal: React.FC = () => {
 
   const filteredLocations = useMemo(() => {
     const q = areaSearch.trim().toLowerCase();
-    if (!q) return LOCATIONS;
-    return LOCATIONS.filter(
+    if (!q) return locations;
+    return locations.filter(
       (v) =>
         v.name.en.toLowerCase().includes(q) ||
         v.name.hi.toLowerCase().includes(q) ||
         v.areaTag.en.toLowerCase().includes(q) ||
         v.areaTag.hi.toLowerCase().includes(q)
     );
-  }, [areaSearch]);
+  }, [areaSearch, locations]);
 
   if (!isVillageModalOpen) return null;
 
-  const previewStores = getMappedStoresForVillage(previewVillageId);
-  const selectedObj = LOCATIONS.find((v) => v.id === previewVillageId) ?? LOCATIONS[0];
+  const previewStores = getMappedStoresList(previewVillageId);
+  const selectedObj = locations.find((v) => v.id === previewVillageId) ?? locations[0];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4">
@@ -60,8 +58,8 @@ export const VillageSelectorModal: React.FC = () => {
           <div className="inline-flex items-center gap-1.5 bg-white/15 px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide mb-2">
             <Navigation className="w-3 h-3" />
             {lang === 'hi'
-              ? `${LOCATIONS.length} सेवा क्षेत्रों में तेज़ डिलीवरी`
-              : `${LOCATIONS.length} SERVICE AREAS • SMART STORE ROUTING`}
+              ? `${locations.length} सेवा क्षेत्रों में तेज़ डिलीवरी`
+              : `${locations.length} SERVICE AREAS • SMART STORE ROUTING`}
           </div>
           <h2 className="text-xl font-extrabold leading-tight">
             {t('selectVillageTitle', lang)}
@@ -89,10 +87,10 @@ export const VillageSelectorModal: React.FC = () => {
               onChange={(e) => setPreviewVillageId(e.target.value)}
               className="w-full rounded-xl border-2 border-emerald-500 bg-emerald-50/40 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              {LOCATIONS.map((v) => (
+              {locations.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name[lang]}
-                  {v.id === DEFAULT_LOCATION_ID
+                  {v.id === defaultLocationId
                     ? lang === 'hi'
                       ? ' (डिफ़ॉल्ट)'
                       : ' (Default)'
@@ -134,8 +132,8 @@ export const VillageSelectorModal: React.FC = () => {
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
               <span>
                 {lang === 'hi'
-                  ? `${filteredLocations.length} / ${LOCATIONS.length} गाँव`
-                  : `Showing ${filteredLocations.length} of ${LOCATIONS.length} areas`}
+                  ? `${filteredLocations.length} / ${locations.length} गाँव`
+                  : `Showing ${filteredLocations.length} of ${locations.length} areas`}
               </span>
               <span className="text-emerald-700">
                 {lang === 'hi' ? 'नीचे स्क्रॉल करें ↕' : 'Scroll to browse ↕'}
@@ -146,7 +144,7 @@ export const VillageSelectorModal: React.FC = () => {
               <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
                 {filteredLocations.map((v) => {
                   const active = v.id === previewVillageId;
-                  const isDefault = v.id === DEFAULT_LOCATION_ID;
+                  const isDefault = v.id === defaultLocationId;
                   return (
                     <button
                       key={v.id}
