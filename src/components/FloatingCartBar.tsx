@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, ShoppingBag } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const FloatingCartBar: React.FC = () => {
@@ -18,34 +18,30 @@ export const FloatingCartBar: React.FC = () => {
   }
 
   return (
-    <div className="fixed bottom-[70px] left-1/2 -translate-x-1/2 w-full max-w-[460px] px-3.5 z-30 pointer-events-none">
+    <div className="fixed bottom-[66px] left-1/2 -translate-x-1/2 w-full max-w-[480px] px-4 z-30 pointer-events-none">
       <Link
         to="/cart"
-        className="pointer-events-auto w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white rounded-2xl px-4 py-3 shadow-xl shadow-emerald-900/25 flex items-center justify-between transition"
+        className="pointer-events-auto w-full bg-[#15803D] hover:bg-[#166534] active:scale-[0.99] text-white rounded-xl px-4 py-3 shadow-[0_6px_20px_rgba(21,128,61,0.28)] flex items-center justify-between transition"
       >
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
-            <ShoppingBag className="w-4 h-4" />
-          </div>
-          <div className="text-left">
-            <p className="text-[11px] font-bold text-emerald-100 leading-none">
-              {cartCount}{' '}
-              {cartCount === 1
-                ? lang === 'hi'
-                  ? 'आइटम'
-                  : 'item'
-                : lang === 'hi'
+        <div className="flex items-center gap-2 text-[13px] font-semibold tabular-nums">
+          <span>
+            {cartCount}{' '}
+            {cartCount === 1
+              ? lang === 'hi'
                 ? 'आइटम'
-                : 'items'}
-            </p>
-            <p className="text-sm font-extrabold leading-tight mt-0.5">₹{grandTotal}</p>
-          </div>
+                : 'Item'
+              : lang === 'hi'
+              ? 'आइटम'
+              : 'Items'}
+          </span>
+          <span className="opacity-45">|</span>
+          <span className="font-bold text-[14px]">₹{grandTotal}</span>
         </div>
 
-        <div className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-white/15 px-3 py-1.5 rounded-xl">
+        <span className="inline-flex items-center gap-1.5 text-[13px] font-bold">
           <span>{lang === 'hi' ? 'कार्ट देखें' : 'View Cart'}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </div>
+          <ArrowRight className="w-4 h-4" />
+        </span>
       </Link>
     </div>
   );

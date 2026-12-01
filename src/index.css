@@ -1,13 +1,40 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --canvas: #F5F7FA;
+    --surface: #FFFFFF;
+    --border-subtle: #E8ECF0;
+    --text-primary: #111827;
+    --text-secondary: #6B7280;
+    --accent-cafe: #EA580C;
+    --accent-green: #15803D;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Inter', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F5F7FA;
+    color: #111827;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4, .font-heading {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.015em;
   }
 }
 
-/* Hide scrollbars cleanly for horizontal pills & carousels */
+.card-surface {
+  background-color: #FFFFFF;
+  border: 1px solid #E8ECF0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars cleanly for horizontal chips */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -16,7 +43,6 @@
   scrollbar-width: none;
 }
 
-/* Subtle bottom nav safe-area padding */
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -27,11 +53,11 @@
     opacity: 0.7;
   }
   70% {
-    transform: scale(1.15);
+    transform: scale(1.18);
     opacity: 0;
   }
   100% {
-    transform: scale(1.15);
+    transform: scale(1.18);
     opacity: 0;
   }
 }

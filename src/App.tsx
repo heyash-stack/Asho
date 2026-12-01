@@ -26,11 +26,23 @@ const ScrollToTop: React.FC = () => {
 
 const AppShell: React.FC = () => {
   const { toast } = useApp();
+  const { pathname } = useLocation();
+
+  const isOpsPanel =
+    pathname.startsWith('/shop') ||
+    pathname.startsWith('/delivery') ||
+    pathname.startsWith('/admin');
 
   return (
-    <div className="min-h-screen bg-slate-100 flex justify-center">
-      {/* Mobile-First App Shell */}
-      <div className="w-full max-w-[460px] min-h-screen bg-[#f6f8fa] shadow-[0_0_50px_rgba(15,23,42,0.08)] relative flex flex-col">
+    <div className="min-h-screen bg-[#F5F7FA] flex justify-center">
+      {/* Customer app: crisp mobile-first column; Operational panels: full responsive max-w-6xl */}
+      <div
+        className={`w-full min-h-screen bg-[#F5F7FA] relative flex flex-col ${
+          isOpsPanel
+            ? 'max-w-6xl'
+            : 'max-w-[480px] sm:border-x sm:border-[#E8ECF0]'
+        }`}
+      >
         <ScrollToTop />
         <TopBar />
         <PwaInstallBanner />
@@ -58,10 +70,10 @@ const AppShell: React.FC = () => {
         <OrderTrackerModal />
         <TwoStepVerificationModal />
 
-        {/* Toast */}
+        {/* Clean Toast Notification */}
         {toast && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[420px] pointer-events-none">
-            <div className="bg-slate-900 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-xl text-center border border-white/10">
+            <div className="bg-[#111827] text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg text-center">
               {toast}
             </div>
           </div>

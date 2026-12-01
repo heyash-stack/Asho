@@ -1,47 +1,22 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight,
-  ChevronRight,
-  Clock,
-  Coffee,
-  Lock,
-  MapPin,
-  PackageCheck,
-  Sparkles,
-  Star,
-} from 'lucide-react';
+import { ChevronRight, Clock, MapPin, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
 
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
-  pending: { en: 'Pending Confirmation', hi: 'कन्फर्मेशन बाकी' },
+  pending: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
   accepted: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
   preparing: { en: 'Preparing Fresh', hi: 'तैयार हो रहा है' },
-  out_for_delivery: { en: 'Out for Delivery', hi: 'डिलीवरी के लिए निकला' },
+  out_for_delivery: { en: 'Out for Delivery', hi: 'डिलीवरी पर निकला' },
   delivered: { en: 'Delivered', hi: 'डिलीवर हो गया' },
   cancelled: { en: 'Cancelled', hi: 'रद्द हुआ' },
 };
 
 const LOCKED_CATEGORIES = [
-  {
-    id: 'grocery',
-    name: { en: 'Grocery', hi: 'किराना / ग्रोसरी' },
-    subtitle: { en: 'Daily essentials & ration', hi: 'रोज़मर्रा व राशन' },
-    emoji: '🛒',
-  },
-  {
-    id: 'pharmacy',
-    name: { en: 'Medicine / Pharmacy', hi: 'दवाई / फार्मेसी' },
-    subtitle: { en: 'Healthcare & urgent meds', hi: 'दवाइयाँ व स्वास्थ्य' },
-    emoji: '💊',
-  },
-  {
-    id: 'clothing',
-    name: { en: 'Clothing', hi: 'कपड़े / फैशन' },
-    subtitle: { en: 'Local garments & wear', hi: 'लोकल गारमेंट्स' },
-    emoji: '👕',
-  },
+  { id: 'grocery', name: { en: 'Grocery', hi: 'किराना' }, emoji: '🧺' },
+  { id: 'medicine', name: { en: 'Medicine', hi: 'दवाई' }, emoji: '💊' },
+  { id: 'clothes', name: { en: 'Clothes', hi: 'कपड़े' }, emoji: '👕' },
 ];
 
 export const HomeScreen: React.FC = () => {
@@ -54,208 +29,244 @@ export const HomeScreen: React.FC = () => {
     setActiveTrackerOrderId,
   } = useApp();
 
-  const availableProducts = products.filter((p) => p.inStock !== false);
+  const [selectedCat, setSelectedCat] = useState<string>('All');
+
+  const availableProducts = useMemo(
+    () => products.filter((p) => p.inStock !== false),
+    [products]
+  );
+
+  const menuTabs = useMemo(() => {
+    const cats = Array.from(new Set(availableProducts.map((p) => p.category)));
+    return ['All', ...cats];
+  }, [availableProducts]);
+
+  const displayedProducts = useMemo(() => {
+    if (selectedCat === 'All') return availableProducts;
+    return availableProducts.filter((p) => p.category === selectedCat);
+  }, [availableProducts, selectedCat]);
+
   const activeOrder = orders.find(
     (o) => o.status !== 'delivered' && o.status !== 'cancelled'
   );
 
+  // Display ChahaChillum Cafe if default seeded name hasn't been customized
+  const displayCafeName =
+    activeCafeStore.name.en === 'Asho Town Cafe'
+      ? lang === 'hi'
+        ? 'चाहाचिलम कैफ़े'
+        : 'ChahaChillum Cafe'
+      : activeCafeStore.name[lang];
+
   return (
-    <div className="px-3.5 pt-3 pb-28 space-y-5">
-      {/* Live Active Order Banner */}
+    <div className="px-4 pt-3.5 pb-28 space-y-5">
+      {/* Subtle Live Active Order Card */}
       {activeOrder && (
         <button
           type="button"
           onClick={() => setActiveTrackerOrderId(activeOrder.id)}
-          className="w-full text-left rounded-2xl bg-slate-900 text-white p-3.5 shadow-md flex items-center justify-between gap-3 hover:bg-slate-800 transition"
+          className="w-full text-left card-surface rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 hover:border-[#EA580C]/40 transition"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="relative w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-              <span className="absolute inset-0 rounded-xl border-2 border-emerald-400 animate-pulse-ring" />
-              <PackageCheck className="w-5 h-5" />
-            </div>
+            <span className="relative flex h-3 w-3 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#15803D] opacity-60" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-[#15803D]" />
+            </span>
             <div className="min-w-0">
-              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
-                {lang === 'hi' ? 'लाइव ऑर्डर' : 'LIVE ORDER'} • {activeOrder.id}
+              <p className="text-[11px] font-semibold text-[#15803D] leading-none">
+                {lang === 'hi' ? 'लाइव ऑर्डर' : 'Live Order'} • {activeOrder.id}
               </p>
-              <p className="text-sm font-extrabold truncate">
+              <p className="font-heading text-[14px] font-bold text-[#111827] truncate mt-0.5">
                 {STATUS_LABELS[activeOrder.status]?.[lang] ?? activeOrder.status}
-              </p>
-              <p className="text-[11px] text-slate-300 truncate">
-                {activeOrder.etaRange} • {activeOrder.villageName[lang]}
               </p>
             </div>
           </div>
-          <span className="shrink-0 text-xs font-bold bg-emerald-600 px-3 py-1.5 rounded-xl flex items-center gap-1">
-            {lang === 'hi' ? 'ट्रैक' : 'Track'}
-            <ChevronRight className="w-3.5 h-3.5" />
+          <span className="shrink-0 text-xs font-semibold text-[#EA580C] inline-flex items-center gap-0.5">
+            {lang === 'hi' ? 'ट्रैक करें' : 'Track'}
+            <ChevronRight className="w-4 h-4" />
           </span>
         </button>
       )}
 
-      {/* Minimal Cafe-First Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-700 text-white p-4 shadow-lg shadow-emerald-700/20">
-        <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/10 pointer-events-none" />
-        <div className="absolute right-6 -bottom-10 w-28 h-28 rounded-full bg-amber-400/20 pointer-events-none" />
-
-        <div className="relative z-10">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 bg-amber-400 text-slate-950 text-[10px] font-extrabold px-2.5 py-1 rounded-full tracking-wide">
-              <Sparkles className="w-3 h-3" />
-              <span>{lang === 'hi' ? 'अशो कैफ़े लाइव है' : 'ASHO CAFE IS LIVE'}</span>
-            </span>
-            <span
-              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
-                activeCafeStore.isOpen
-                  ? 'bg-white/20 text-white'
-                  : 'bg-rose-500 text-white'
-              }`}
-            >
-              {activeCafeStore.isOpen
-                ? lang === 'hi'
-                  ? '● खुला है'
-                  : '● OPEN NOW'
-                : lang === 'hi'
-                ? '● अभी बंद है'
-                : '● CLOSED'}
-            </span>
-          </div>
-
-          <h1 className="text-xl font-extrabold leading-snug mt-2.5">
-            {activeCafeStore.name[lang]}
-          </h1>
-          <p className="text-xs text-emerald-50/95 mt-1 leading-relaxed">
-            {lang === 'hi'
-              ? 'गरमा-गरम चाय, कॉफ़ी, मोमोज़, बर्गर और मैगी — सीधे आपके गाँव तक तेज़ डिलीवरी।'
-              : 'Hot Chai, Coffee, Momos, Burgers, Maggi & Cold Drinks — delivered fresh to your doorstep.'}
-          </p>
-
-          <div className="mt-3 flex items-center gap-3 text-[11px] font-bold text-emerald-100">
-            <span className="inline-flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-amber-300" />
-              {currentVillage.etaRange}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-amber-300" />
-              {currentVillage.name[lang]}
-            </span>
-            <span className="inline-flex items-center gap-0.5">
-              <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-              {activeCafeStore.rating}
-            </span>
-          </div>
-
-          <div className="mt-3.5">
-            <Link
-              to="/menu"
-              className="inline-flex items-center gap-2 bg-white text-emerald-800 hover:bg-amber-50 active:scale-[0.98] font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-md transition"
-            >
-              <Coffee className="w-4 h-4 text-emerald-600" />
-              <span>{lang === 'hi' ? 'कैफ़े मेन्यू देखें' : 'Explore Cafe Menu'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Cafe Closed Notice */}
-      {!activeCafeStore.isOpen && (
-        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-3 text-xs font-bold text-rose-800">
-          {lang === 'hi'
-            ? '🔴 अशो कैफ़े अभी अस्थायी रूप से बंद है। कृपया कुछ देर बाद ऑर्डर करें।'
-            : '🔴 Asho Cafe is currently closed for orders. Menu is view-only until the store reopens.'}
-        </div>
-      )}
-
-      {/* Categories Section — Cafe Active Only, Others Locked "Coming Soon" */}
+      {/* Clean 4-Column Compact Categories Grid */}
       <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-[15px] font-extrabold text-slate-900">
-            {lang === 'hi' ? 'कैटेगरी' : 'Categories'}
-          </h2>
-          <span className="text-[11px] font-bold text-emerald-700">
-            {lang === 'hi' ? 'कैफ़े चालू है' : 'Cafe Active'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          {/* ONLY Active Clickable Category: CAFE */}
+        <div className="grid grid-cols-4 gap-2.5">
+          {/* Active Category: Cafe */}
           <Link
             to="/menu"
-            className="relative text-left rounded-2xl p-3.5 bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100/90 border-2 border-amber-400 shadow-sm hover:shadow-md active:scale-[0.98] transition flex flex-col justify-between min-h-[144px]"
+            className="flex flex-col items-center text-center bg-white rounded-2xl border border-[#EA580C]/40 shadow-[0_2px_8px_rgba(234,88,12,0.08)] py-2.5 px-1.5 transition hover:border-[#EA580C]"
           >
-            <span className="absolute top-2.5 right-2.5 bg-emerald-600 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full tracking-wide">
-              {lang === 'hi' ? 'लाइव' : 'OPEN'}
-            </span>
-
-            <div className="w-11 h-11 rounded-2xl bg-white shadow-xs flex items-center justify-center text-2xl mb-2">
+            <div className="w-11 h-11 rounded-xl bg-[#FFF7ED] flex items-center justify-center text-2xl">
               ☕
             </div>
-
-            <div>
-              <h3 className="text-sm font-extrabold text-amber-950 leading-tight">
-                {lang === 'hi' ? 'कैफ़े (Cafe)' : 'Cafe'}
-              </h3>
-              <p className="text-[11px] text-amber-900/80 font-medium mt-0.5">
-                {lang === 'hi'
-                  ? 'चाय, कॉफ़ी, मोमोज़, बर्गर, मैगी'
-                  : 'Chai, Coffee, Momos, Burger'}
-              </p>
-              <div className="mt-2 pt-1.5 border-t border-amber-900/10 flex items-center justify-between text-[10px] font-extrabold text-emerald-800">
-                <span>{availableProducts.length} items</span>
-                <span>{currentVillage.etaRange}</span>
-              </div>
-            </div>
+            <span className="font-heading text-[12px] font-bold text-[#111827] mt-1.5 leading-tight">
+              {lang === 'hi' ? 'कैफ़े' : 'Cafe'}
+            </span>
+            <span className="mt-1 text-[9px] font-semibold text-[#15803D] bg-[#F0FDF4] px-1.5 py-0.5 rounded-full leading-none">
+              {lang === 'hi' ? 'लाइव' : 'Open'}
+            </span>
           </Link>
 
-          {/* Locked Categories: Grocery, Medicine/Pharmacy, Clothing */}
+          {/* Muted Upcoming Categories: Grocery, Medicine, Clothes */}
           {LOCKED_CATEGORIES.map((cat) => (
             <div
               key={cat.id}
               aria-disabled="true"
-              className="relative rounded-2xl p-3.5 bg-slate-100/90 border border-slate-200 flex flex-col justify-between min-h-[144px] opacity-75 select-none cursor-not-allowed"
+              className="flex flex-col items-center text-center bg-white/80 rounded-2xl border border-[#E8ECF0] py-2.5 px-1.5 opacity-60 select-none cursor-not-allowed"
             >
-              <span className="absolute top-2.5 right-2.5 bg-slate-800 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full tracking-wide inline-flex items-center gap-1">
-                <Lock className="w-2.5 h-2.5" />
-                <span>{lang === 'hi' ? 'जल्द आ रहा है' : 'Coming Soon'}</span>
-              </span>
-
-              <div className="w-11 h-11 rounded-2xl bg-white/70 flex items-center justify-center text-2xl grayscale mb-2">
+              <div className="w-11 h-11 rounded-xl bg-[#F5F7FA] flex items-center justify-center text-2xl grayscale">
                 {cat.emoji}
               </div>
-
-              <div>
-                <h3 className="text-[13px] font-extrabold text-slate-600 leading-tight">
-                  {cat.name[lang]}
-                </h3>
-                <p className="text-[11px] text-slate-500 font-medium mt-0.5 line-clamp-1">
-                  {cat.subtitle[lang]}
-                </p>
-                <div className="mt-2 pt-1.5 border-t border-slate-200/80 text-[10px] font-bold text-slate-400">
-                  {lang === 'hi' ? 'लॉक्ड • जल्द शुरू होगा' : 'Locked • Launching soon'}
-                </div>
-              </div>
+              <span className="font-heading text-[12px] font-semibold text-[#6B7280] mt-1.5 leading-tight">
+                {cat.name[lang]}
+              </span>
+              <span className="mt-1 text-[9px] font-medium text-[#6B7280] bg-[#F5F7FA] border border-[#E8ECF0] px-1.5 py-0.5 rounded-full leading-none">
+                {lang === 'hi' ? 'जल्द' : 'Soon'}
+              </span>
             </div>
           ))}
         </div>
       </section>
 
-      {/* Popular Cafe Menu Items */}
-      <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-[15px] font-extrabold text-slate-900">
-            {lang === 'hi' ? 'कैफ़े मेन्यू' : 'Cafe Menu'}
-          </h2>
+      {/* Realistic Restaurant-Style Hero Cafe Card ("ChahaChillum Cafe") */}
+      <section className="card-surface rounded-2xl overflow-hidden">
+        {/* Crisp Cafe Cover Banner (Editorial Culinary Illustration) */}
+        <Link to="/menu" className="block relative h-36 bg-[#291C15] overflow-hidden group">
+          <svg
+            viewBox="0 0 480 180"
+            className="w-full h-full object-cover"
+            preserveAspectRatio="xMidYMid slice"
+            aria-hidden="true"
+          >
+            <rect width="480" height="180" fill="#2A1D16" />
+            <circle cx="385" cy="90" r="115" fill="#3D281D" />
+            <circle cx="385" cy="90" r="78" fill="#523524" />
+            {/* Warm steaming kulhad cup silhouette */}
+            <path d="M352 84h66l-8 56c-1 7-7 12-14 12h-22c-7 0-13-5-14-12l-8-56z" fill="#EA580C" />
+            <ellipse cx="385" cy="84" rx="33" ry="7" fill="#FB923C" />
+            <path
+              d="M372 68c0-8 7-10 7-18M387 64c0-9 7-11 7-20M401 69c0-7 6-9 6-16"
+              stroke="#FED7AA"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              fill="none"
+              opacity="0.8"
+            />
+            {/* Subtle table line */}
+            <line x1="0" y1="154" x2="480" y2="154" stroke="#473124" strokeWidth="2" />
+          </svg>
+
+          {/* Subtle dark scrim for crisp text legibility */}
+          <div className="absolute inset-0 bg-gradient-to-r from-[#1A120D]/90 via-[#1A120D]/55 to-transparent" />
+
+          {/* Floating Status Pill & Village Delivery Badge */}
+          <div className="absolute top-3 left-3.5 right-3.5 flex items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                activeCafeStore.isOpen
+                  ? 'bg-[#15803D] text-white'
+                  : 'bg-[#991B1B] text-white'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-white" />
+              {activeCafeStore.isOpen ? 'OPEN' : 'CLOSED'}
+            </span>
+
+            <span className="inline-flex items-center gap-1 bg-white/95 text-[#111827] px-2.5 py-1 rounded-full text-[11px] font-semibold">
+              <MapPin className="w-3 h-3 text-[#EA580C]" />
+              {currentVillage.name[lang]}
+            </span>
+          </div>
+
+          {/* Editorial Headline inside Banner */}
+          <div className="absolute bottom-3 left-3.5 right-24 text-white">
+            <p className="text-[11px] font-medium text-orange-200">
+              {lang === 'hi' ? 'गरमा-गरम चाय • मोमोज़ • स्नैक्स' : 'Kulhad Chai • Momos • Fast Food'}
+            </p>
+            <h1 className="font-heading text-[20px] font-extrabold leading-tight tracking-tight mt-0.5">
+              {displayCafeName}
+            </h1>
+          </div>
+        </Link>
+
+        {/* Restaurant Metadata Strip */}
+        <div className="px-4 py-3 bg-white flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 bg-[#15803D] text-white text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums">
+                {activeCafeStore.rating.toFixed(1)}
+                <Star className="w-3 h-3 fill-white text-white" />
+              </span>
+              <span className="text-[12px] font-medium text-[#111827] inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
+                {activeCafeStore.etaMins || '20 mins'}
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="text-[12px] text-[#6B7280] truncate">
+                {activeCafeStore.address[lang]}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#6B7280] mt-1">
+              {lang === 'hi'
+                ? `₹${currentVillage.freeDeliveryAbove} से ऊपर फ्री डिलीवरी • डिलीवरी ₹${currentVillage.deliveryFee}`
+                : `Free delivery above ₹${currentVillage.freeDeliveryAbove} • ₹${currentVillage.deliveryFee} delivery fee`}
+            </p>
+          </div>
+
           <Link
             to="/menu"
-            className="text-xs font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-0.5"
+            className="shrink-0 text-[12px] font-semibold text-[#EA580C] hover:text-[#C2410C] inline-flex items-center gap-0.5"
           >
-            {lang === 'hi' ? 'सभी देखें' : 'See All'}
-            <ChevronRight className="w-3.5 h-3.5" />
+            {lang === 'hi' ? 'मेन्यू' : 'Menu'}
+            <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
+      </section>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          {availableProducts.map((prod) => (
+      {/* Cafe Closed Notice */}
+      {!activeCafeStore.isOpen && (
+        <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[12px] font-medium text-[#991B1B]">
+          {lang === 'hi'
+            ? 'चाहाचिलम कैफ़े अभी बंद है। खुलने पर आप तुरंत ऑर्डर कर पाएंगे।'
+            : 'ChahaChillum Cafe is currently closed for new orders. You can still browse the menu.'}
+        </div>
+      )}
+
+      {/* Swiggy / Zomato Style Cafe Menu List */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-heading text-[16px] font-bold text-[#111827]">
+            {lang === 'hi' ? 'लोकप्रिय मेन्यू' : 'Recommended Menu'}
+          </h2>
+          <span className="text-[12px] text-[#6B7280] tabular-nums">
+            {displayedProducts.length} {lang === 'hi' ? 'आइटम' : 'items'}
+          </span>
+        </div>
+
+        {/* Clean Category Filter Chips */}
+        <div className="flex gap-2 overflow-x-auto no-scrollbar">
+          {menuTabs.map((cat) => {
+            const active = selectedCat === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCat(cat)}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-[12px] font-semibold border transition ${
+                  active
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E8ECF0] hover:text-[#111827]'
+                }`}
+              >
+                {cat === 'All' ? (lang === 'hi' ? 'सभी' : 'All') : cat}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Horizontal Menu Cards inside Crisp White Container */}
+        <div className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">
+          {displayedProducts.map((prod) => (
             <ProductCard key={prod.id} product={prod} />
           ))}
         </div>

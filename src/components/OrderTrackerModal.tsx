@@ -11,52 +11,50 @@ import {
   MessageCircle,
   Phone,
   Star,
-  Store,
   X,
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
-import { t } from '../data/translations';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
 import { buildUpiIntentUrl, DEFAULT_UPI_ID, DEFAULT_UPI_PAYEE } from '../utils/upi';
 
-const LIVE_STAGES: {
+const TRACKER_STEPS: {
   id: Exclude<OrderStatus, 'cancelled'>;
   icon: React.FC<{ className?: string }>;
   title: { en: string; hi: string };
-  desc: { en: string; hi: string };
+  subtitle: { en: string; hi: string };
 }[] = [
   {
     id: 'pending',
     icon: Clock,
-    title: { en: 'Pending Confirmation', hi: 'ऑर्डर प्राप्त (Pending)' },
-    desc: { en: 'Waiting for Asho Cafe to accept your order', hi: 'कैफ़े द्वारा कन्फर्म होने का इंतज़ार' },
+    title: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
+    subtitle: { en: 'Sent to cafe kitchen', hi: 'कैफ़े किचन को भेजा गया' },
   },
   {
     id: 'accepted',
     icon: ClipboardCheck,
-    title: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
-    desc: { en: 'Order confirmed & queued in the kitchen', hi: 'ऑर्डर कन्फर्म हो गया है' },
+    title: { en: 'Accepted', hi: 'स्वीकृत' },
+    subtitle: { en: 'Cafe confirmed your order', hi: 'कैफ़े ने ऑर्डर कन्फर्म किया' },
   },
   {
     id: 'preparing',
     icon: ChefHat,
-    title: { en: 'Preparing Fresh', hi: 'गरमा-गरम तैयार हो रहा है' },
-    desc: { en: 'Chef is freshly preparing & packing your items', hi: 'आपका ऑर्डर ताज़ा बनाया जा रहा है' },
+    title: { en: 'Preparing', hi: 'तैयार हो रहा है' },
+    subtitle: { en: 'Freshly cooking & packing', hi: 'ताज़ा बनाया व पैक किया जा रहा है' },
   },
   {
     id: 'out_for_delivery',
     icon: Bike,
-    title: { en: 'Out for Delivery', hi: 'डिलीवरी के लिए निकला' },
-    desc: { en: 'Delivery partner is on the way to your village', hi: 'डिलीवरी बॉय आपके पते पर आ रहा है' },
+    title: { en: 'Out for Delivery', hi: 'डिलीवरी पर निकला' },
+    subtitle: { en: 'On the way to your address', hi: 'डिलीवरी बॉय आपके पते पर आ रहा है' },
   },
   {
     id: 'delivered',
     icon: Home,
-    title: { en: 'Delivered', hi: 'सफलतापूर्वक डिलीवर' },
-    desc: { en: 'Enjoy your Asho Cafe order!', hi: 'आपका ऑर्डर डिलीवर हो गया!' },
+    title: { en: 'Delivered', hi: 'डिलीवर हुआ' },
+    subtitle: { en: 'Order handed over safely', hi: 'ऑर्डर सफलतापूर्वक मिल गया' },
   },
 ];
 
@@ -80,7 +78,7 @@ export const OrderTrackerModal: React.FC = () => {
   if (!order) return null;
 
   const isCancelled = order.status === 'cancelled';
-  const currentIdx = LIVE_STAGES.findIndex((s) => s.id === order.status);
+  const currentIdx = TRACKER_STEPS.findIndex((s) => s.id === order.status);
   const waSummary = formatWhatsAppOrderSummary(order, lang);
   const matchedStore = stores.find((s) => s.id === order.storeId);
   const storeWhatsapp = matchedStore?.whatsapp || DEFAULT_DISPATCH_WHATSAPP;
@@ -89,7 +87,7 @@ export const OrderTrackerModal: React.FC = () => {
     try {
       await navigator.clipboard.writeText(waSummary);
       setCopied(true);
-      showToast(lang === 'hi' ? 'WhatsApp ऑर्डर कॉपी हुआ!' : 'WhatsApp summary copied!');
+      showToast('Order summary copied');
       setTimeout(() => setCopied(false), 2000);
     } catch {
       showToast('Copy failed');
@@ -107,63 +105,63 @@ export const OrderTrackerModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-[460px] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div
-          className={`px-5 py-4 flex items-center justify-between text-white ${
-            isCancelled ? 'bg-rose-700' : 'bg-slate-900'
-          }`}
-        >
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-[2px] p-0 sm:p-4">
+      <div className="w-full max-w-[460px] bg-[#F5F7FA] rounded-t-3xl sm:rounded-2xl shadow-xl border border-[#E8ECF0] max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Clean White Header */}
+        <div className="bg-white px-5 py-4 border-b border-[#E8ECF0] flex items-center justify-between gap-3 shrink-0">
           <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>
-                {lang === 'hi' ? 'लाइव ऑर्डर स्टेटस' : 'LIVE ORDER TRACKER'} • {order.id}
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isCancelled ? 'bg-[#DC2626]' : 'bg-[#15803D]'
+                }`}
+              />
+              <span className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wide">
+                {order.id} • {order.etaRange}
               </span>
-            </p>
-            <h2 className="text-base font-extrabold mt-0.5">
+            </div>
+            <h2 className="font-heading text-[17px] font-bold text-[#111827] mt-0.5">
               {isCancelled
                 ? lang === 'hi'
-                  ? 'ऑर्डर रद्द हुआ (Cancelled)'
+                  ? 'ऑर्डर रद्द हुआ'
                   : 'Order Cancelled'
                 : order.status === 'delivered'
                 ? lang === 'hi'
-                  ? 'ऑर्डर डिलीवर हो गया 🎉'
-                  : 'Order Delivered 🎉'
-                : `${lang === 'hi' ? 'अनुमानित समय:' : 'ETA:'} ${order.etaRange}`}
+                  ? 'ऑर्डर डिलीवर हो गया'
+                  : 'Order Delivered'
+                : lang === 'hi'
+                ? 'लाइव ऑर्डर स्टेटस'
+                : 'Live Order Status'}
             </h2>
           </div>
           <button
             type="button"
             onClick={() => setActiveTrackerOrderId(null)}
             aria-label="Close tracker"
-            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+            className="w-8 h-8 rounded-full bg-[#F5F7FA] hover:bg-slate-200 text-[#111827] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-4 overflow-y-auto space-y-4">
-          {/* Status Timeline */}
+        {/* Scrollable Content */}
+        <div className="p-4 overflow-y-auto space-y-3.5">
+          {/* Vertical Step Tracker Card */}
           {isCancelled ? (
-            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex items-center gap-3 text-rose-800">
-              <XCircle className="w-8 h-8 shrink-0 text-rose-600" />
+            <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-2xl p-4 flex items-center gap-3 text-[#991B1B]">
+              <XCircle className="w-7 h-7 shrink-0 text-[#DC2626]" />
               <div>
-                <p className="text-sm font-extrabold">
-                  {lang === 'hi' ? 'यह ऑर्डर रद्द कर दिया गया है' : 'This order was cancelled'}
-                </p>
-                <p className="text-xs text-rose-600 mt-0.5">
+                <p className="text-[14px] font-bold">Order Cancelled</p>
+                <p className="text-[12px] text-[#991B1B]/80 mt-0.5">
                   {order.stageTimestamps.cancelled
-                    ? `Cancelled at ${order.stageTimestamps.cancelled}`
-                    : 'Contact Asho Cafe for any assistance.'}
+                    ? `Updated at ${order.stageTimestamps.cancelled}`
+                    : 'Please contact cafe for assistance.'}
                 </p>
               </div>
             </div>
           ) : (
-            <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-3.5">
-              {LIVE_STAGES.map((st, idx) => {
+            <div className="card-surface rounded-2xl p-4 space-y-4">
+              {TRACKER_STEPS.map((st, idx) => {
                 const Icon = st.icon;
                 const isDone = idx <= currentIdx;
                 const isCurrent = idx === currentIdx;
@@ -171,22 +169,22 @@ export const OrderTrackerModal: React.FC = () => {
 
                 return (
                   <div key={st.id} className="relative flex items-start gap-3">
-                    {idx < LIVE_STAGES.length - 1 && (
+                    {idx < TRACKER_STEPS.length - 1 && (
                       <div
-                        className={`absolute left-[17px] top-9 w-0.5 h-7 ${
-                          idx < currentIdx ? 'bg-emerald-500' : 'bg-slate-200'
+                        className={`absolute left-[15px] top-8 w-[2px] h-7 ${
+                          idx < currentIdx ? 'bg-[#15803D]' : 'bg-[#E8ECF0]'
                         }`}
                       />
                     )}
                     <div
-                      className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition ${
+                      className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition ${
                         isDone
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'bg-white border-2 border-slate-200 text-slate-400'
+                          ? 'bg-[#15803D] text-white'
+                          : 'bg-[#F5F7FA] border border-[#E8ECF0] text-[#6B7280]'
                       }`}
                     >
                       {isCurrent && order.status !== 'delivered' && (
-                        <span className="absolute inset-0 rounded-full border-2 border-emerald-500 animate-pulse-ring" />
+                        <span className="absolute inset-0 rounded-full border-2 border-[#15803D] animate-pulse-ring" />
                       )}
                       {idx < currentIdx || order.status === 'delivered' ? (
                         <CheckCircle2 className="w-4 h-4" />
@@ -194,22 +192,23 @@ export const OrderTrackerModal: React.FC = () => {
                         <Icon className="w-4 h-4" />
                       )}
                     </div>
+
                     <div className="flex-1 min-w-0 pt-0.5">
                       <div className="flex items-center justify-between gap-2">
                         <p
-                          className={`text-xs font-extrabold ${
-                            isDone ? 'text-slate-900' : 'text-slate-400'
+                          className={`text-[13px] font-semibold ${
+                            isDone ? 'text-[#111827]' : 'text-[#6B7280]'
                           }`}
                         >
                           {st.title[lang]}
                         </p>
                         {ts && (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                          <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
                             {ts}
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">{st.desc[lang]}</p>
+                      <p className="text-[11px] text-[#6B7280]">{st.subtitle[lang]}</p>
                     </div>
                   </div>
                 );
@@ -217,136 +216,96 @@ export const OrderTrackerModal: React.FC = () => {
             </div>
           )}
 
-          {/* Delivery Boy Rating Card (Shown once Delivered & not yet rated) */}
-          {order.status === 'delivered' && order.deliveryBoyRating == null && (
-            <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-4 space-y-3">
-              <div>
-                <p className="text-[10px] font-extrabold uppercase tracking-wide text-amber-800">
-                  {lang === 'hi' ? 'डिलीवरी बॉय को रेट करें' : 'RATE YOUR DELIVERY PARTNER'}
-                </p>
-                <h3 className="text-sm font-extrabold text-slate-900 mt-0.5">
-                  {order.rider?.name
-                    ? `${lang === 'hi' ? `${order.rider.name} की डिलीवरी कैसी रही?` : `How was delivery with ${order.rider.name}?`}`
-                    : lang === 'hi'
-                    ? 'आपकी डिलीवरी कैसी रही?'
-                    : 'How was your delivery experience?'}
-                </h3>
+          {/* Compact 1-Tap Call Delivery Partner Card */}
+          {order.rider?.name && (
+            <div className="card-surface rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0">
+                  <Bike className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-[#6B7280]">Delivery Partner</p>
+                  <p className="text-[13px] font-bold text-[#111827] truncate">
+                    {order.rider.name}
+                  </p>
+                </div>
               </div>
+              {order.rider.phone && (
+                <a
+                  href={`tel:${order.rider.phone}`}
+                  className="shrink-0 px-3.5 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Call Delivery Partner</span>
+                </a>
+              )}
+            </div>
+          )}
 
-              <div className="flex items-center justify-center gap-2 py-1">
+          {/* Delivery Boy Rating Card (When Delivered & Unrated) */}
+          {order.status === 'delivered' && order.deliveryBoyRating == null && (
+            <div className="card-surface rounded-2xl p-4 space-y-3 border-[#EA580C]/30">
+              <div>
+                <p className="text-[11px] font-semibold text-[#EA580C] uppercase tracking-wide">
+                  Rate Delivery Partner
+                </p>
+                <p className="font-heading text-[14px] font-bold text-[#111827] mt-0.5">
+                  {order.rider?.name
+                    ? `How was delivery with ${order.rider.name}?`
+                    : 'How was your delivery experience?'}
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     type="button"
                     onClick={() => setSelectedStars(star)}
                     aria-label={`Rate ${star} stars`}
-                    className="p-1 transition active:scale-90"
+                    className="p-1"
                   >
                     <Star
-                      className={`w-8 h-8 ${
-                        star <= selectedStars
-                          ? 'fill-amber-400 text-amber-500'
-                          : 'text-slate-300'
+                      className={`w-7 h-7 ${
+                        star <= selectedStars ? 'fill-[#EA580C] text-[#EA580C]' : 'text-slate-200'
                       }`}
                     />
                   </button>
                 ))}
               </div>
-
               <input
                 type="text"
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder={
-                  lang === 'hi'
-                    ? 'कोई फीडबैक (वैकल्पिक — जैसे: तेज़ व विनम्र)'
-                    : 'Optional feedback (e.g., Fast & polite delivery)'
-                }
-                className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs font-medium focus:outline-none focus:border-emerald-500"
+                placeholder="Optional feedback (e.g., Quick & polite)"
+                className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[12px] focus:outline-none focus:border-[#EA580C]"
               />
-
               <button
                 type="button"
                 disabled={isSubmittingRating}
                 onClick={() => void handleSubmitDeliveryRating()}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold transition"
+                className="w-full py-2.5 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white text-[13px] font-semibold transition"
               >
-                {isSubmittingRating
-                  ? 'Submitting...'
-                  : lang === 'hi'
-                  ? `${selectedStars}★ रेटिंग भेजें`
-                  : `Submit ${selectedStars}★ Rating`}
+                {isSubmittingRating ? 'Submitting...' : `Submit ${selectedStars}★ Rating`}
               </button>
             </div>
           )}
 
-          {/* Already Rated Confirmation */}
-          {order.deliveryBoyRating != null && (
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
-              <span className="font-bold text-emerald-900">
-                {lang === 'hi' ? 'आपकी डिलीवरी रेटिंग:' : 'Your Delivery Rating:'}
-              </span>
-              <span className="font-extrabold text-amber-600 inline-flex items-center gap-1">
-                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                {order.deliveryBoyRating} / 5
-              </span>
-            </div>
-          )}
-
-          {/* Assigned Delivery Partner Card */}
-          {order.rider?.name && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <Bike className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase">
-                    {lang === 'hi' ? 'डिलीवरी पार्टनर' : 'DELIVERY PARTNER'}
-                  </p>
-                  <p className="text-xs font-extrabold text-slate-900 truncate">
-                    {order.rider.name}
-                  </p>
-                  <p className="text-[11px] text-slate-500 truncate">{order.rider.phone}</p>
-                </div>
-              </div>
-              {order.rider.phone && (
-                <a
-                  href={`tel:${order.rider.phone}`}
-                  className="shrink-0 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white text-xs font-extrabold inline-flex items-center gap-1 transition"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{lang === 'hi' ? 'कॉल' : 'Call'}</span>
-                </a>
-              )}
-            </div>
-          )}
-
-          {/* Order Items & Payment */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-slate-900 inline-flex items-center gap-1.5">
-                <Store className="w-3.5 h-3.5 text-emerald-600" />
+          {/* Clean Itemized Summary Card */}
+          <div className="card-surface rounded-2xl p-4 space-y-2.5 text-[13px]">
+            <div className="flex items-center justify-between">
+              <span className="font-heading font-bold text-[#111827]">
                 {order.storeName[lang]}
               </span>
               <span
-                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${
                   order.paymentStatus === 'paid'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : order.paymentStatus === 'upi_initiated'
-                    ? 'bg-indigo-100 text-indigo-800'
-                    : 'bg-slate-100 text-slate-600'
+                    ? 'bg-[#F0FDF4] text-[#15803D]'
+                    : 'bg-[#F5F7FA] text-[#6B7280]'
                 }`}
               >
-                {order.paymentMode.toUpperCase()} • {order.paymentStatus.replace('_', ' ')}
+                {order.paymentMode} • {order.paymentStatus.replace('_', ' ')}
               </span>
             </div>
-
-            {order.upiRef && (
-              <p className="text-[11px] font-semibold text-indigo-700">
-                🧾 UPI Ref / UTR: <span className="font-mono font-bold">{order.upiRef}</span>
-              </p>
-            )}
 
             {order.paymentMode === 'upi' &&
               order.paymentStatus !== 'paid' &&
@@ -360,53 +319,53 @@ export const OrderTrackerModal: React.FC = () => {
                     orderRef: order.id,
                     note: `Asho Order ${order.id}`,
                   })}
-                  className="block w-full text-center py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition"
+                  className="block w-full text-center py-2 rounded-xl bg-[#111827] text-white text-[12px] font-semibold"
                 >
-                  {lang === 'hi'
-                    ? `📲 अभी UPI से ₹${order.total} पेमेंट करें`
-                    : `📲 Pay ₹${order.total} Now via UPI`}
+                  Pay ₹{order.total} via UPI
                 </a>
               )}
 
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-1.5 pt-1 tabular-nums">
               {order.items.map((it) => (
-                <div key={it.productId} className="flex justify-between gap-2 text-slate-700">
+                <div key={it.productId} className="flex justify-between text-[#6B7280]">
                   <span className="truncate">
                     {it.name[lang]} × {it.quantity}
                   </span>
-                  <span className="font-bold shrink-0">₹{it.price * it.quantity}</span>
+                  <span className="font-medium text-[#111827] shrink-0">
+                    ₹{it.price * it.quantity}
+                  </span>
                 </div>
               ))}
-              <div className="pt-2 border-t border-slate-100 flex justify-between font-extrabold text-slate-900">
-                <span>{t('grandTotal', lang)}</span>
+              <div className="pt-2 border-t border-[#E8ECF0] flex justify-between font-bold text-[#111827]">
+                <span>To Pay</span>
                 <span>₹{order.total}</span>
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-              📍 {order.customerName} ({order.customerPhone}) — {order.landmark},{' '}
+            <p className="text-[11px] text-[#6B7280] pt-1 border-t border-[#E8ECF0]">
+              {order.customerName} ({order.customerPhone}) • {order.landmark},{' '}
               {order.villageName[lang]}
             </p>
           </div>
 
-          {/* WhatsApp Dispatch */}
+          {/* WhatsApp Share */}
           <div className="flex gap-2">
             <a
               href={buildWhatsAppUrl(storeWhatsapp, waSummary)}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex-1 py-3 px-3 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5b] text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition"
+              className="flex-1 py-2.5 px-3 rounded-xl bg-white border border-[#E8ECF0] hover:bg-[#F0FDF4] text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-1.5 transition"
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>{lang === 'hi' ? 'WhatsApp पर भेजें' : 'Send on WhatsApp'}</span>
+              <MessageCircle className="w-4 h-4 text-[#15803D]" />
+              <span>Share on WhatsApp</span>
             </a>
             <button
               type="button"
               onClick={handleCopy}
-              className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs inline-flex items-center gap-1.5 transition"
+              className="px-4 py-2.5 rounded-xl bg-white border border-[#E8ECF0] hover:bg-slate-50 text-[#111827] font-semibold text-[12px] inline-flex items-center gap-1.5"
             >
-              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? (lang === 'hi' ? 'कॉपी हुआ' : 'Copied') : lang === 'hi' ? 'कॉपी' : 'Copy'}</span>
+              {copied ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
         </div>

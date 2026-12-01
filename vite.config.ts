@@ -18,12 +18,12 @@ export default defineConfig({
       ],
       manifest: {
         id: '/',
-        name: 'Asho — Town & Village 20-Min Delivery',
+        name: 'Asho — ChahaChillum Cafe Delivery',
         short_name: 'Asho',
         description:
-          'Fast hyperlocal delivery for Awala Kot & 12 nearby villages: Kirana, Medicines, Food & Fashion.',
-        theme_color: '#059669',
-        background_color: '#f6f8fa',
+          'Fast 20-minute cafe delivery from ChahaChillum Cafe across Awala Kot & 12 nearby villages.',
+        theme_color: '#EA580C',
+        background_color: '#F5F7FA',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',

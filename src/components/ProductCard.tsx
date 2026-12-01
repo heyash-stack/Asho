@@ -1,111 +1,142 @@
-import React from 'react';
-import { Clock, Minus, Plus } from 'lucide-react';
+import React, { useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
 import { Product } from '../types';
 import { useApp } from '../context/AppContext';
-import { t } from '../data/translations';
 
 interface ProductCardProps {
   product: Product;
 }
 
+const APPETIZING_HINTS: Record<string, { en: string; hi: string }> = {
+  'cafe-chai': {
+    en: 'Freshly brewed ginger & cardamom kulhad chai',
+    hi: 'अदरक और इलायची की ताज़ा कुल्हड़ चाय',
+  },
+  'cafe-coffee': {
+    en: 'Creamy frothy hot cafe coffee made to order',
+    hi: 'क्रीमी और गरमा-गरम फ्रॉथी कॉफ़ी',
+  },
+  'cafe-momos': {
+    en: '8 steamed veg momos served with spicy red chutney',
+    hi: '8 गरमा-गरम वेज मोमोज़ और तीखी चटनी',
+  },
+  'cafe-burger': {
+    en: 'Crispy spiced aloo tikki with fresh veggies & mayo',
+    hi: 'क्रिस्पी आलू टिक्की, ताज़ी सब्ज़ियाँ और मेयो',
+  },
+  'cafe-maggi': {
+    en: 'Classic hot mountain-style masala Maggi bowl',
+    hi: 'गरमा-गरम पहाड़ी स्टाइल मसाला मैगी',
+  },
+  'cafe-cold-drink': {
+    en: 'Ice-cold refreshing 300 ml chilled beverage',
+    hi: 'बर्फ़ जैसा ठंडा 300 मिली कोल्ड ड्रिंक',
+  },
+};
+
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { lang, activeCafeStore, currentVillage, getItemQty, addToCart, decrementCart } = useApp();
+  const { lang, activeCafeStore, getItemQty, addToCart, decrementCart } = useApp();
+  const [imgFailed, setImgFailed] = useState(false);
+
   const qty = getItemQty(product.id);
-  const discountPct =
-    product.mrp > product.price
-      ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
-      : 0;
   const isClosed = !activeCafeStore.isOpen;
+  const description =
+    APPETIZING_HINTS[product.id]?.[lang] || `${product.unit[lang]} • Freshly prepared at cafe`;
+
+  const hasValidImage = Boolean(product.imageUrl && !imgFailed);
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 p-2.5 flex flex-col justify-between shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300 transition w-full">
-      <div>
-        {/* Image or Crisp Emoji Box */}
-        <div
-          className={`relative rounded-xl ${product.bgTint} h-28 flex items-center justify-center overflow-hidden mb-2`}
-        >
-          {product.imageUrl ? (
+    <div className="flex items-start justify-between gap-3.5 py-4 px-4 bg-white">
+      {/* Left: Veg dot, Name, Price, Short 1-line Description */}
+      <div className="flex-1 min-w-0 pr-1">
+        <div className="flex items-center gap-2 mb-1">
+          {/* Authentic Indian Pure Veg Symbol */}
+          <span
+            title="Pure Veg"
+            className="w-3.5 h-3.5 rounded-[3px] border border-[#15803D] flex items-center justify-center shrink-0"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#15803D]" />
+          </span>
+
+          {product.isBestseller && (
+            <span className="text-[11px] font-semibold text-[#EA580C]">
+              ★ {lang === 'hi' ? 'बेस्टसेलर' : 'Bestseller'}
+            </span>
+          )}
+        </div>
+
+        <h3 className="font-heading text-[15px] font-bold text-[#111827] leading-snug">
+          {product.name[lang]}
+        </h3>
+
+        <div className="flex items-baseline gap-1.5 mt-1 tabular-nums">
+          <span className="text-[14px] font-semibold text-[#111827]">₹{product.price}</span>
+          {product.mrp > product.price && (
+            <span className="text-[12px] text-[#6B7280] line-through">₹{product.mrp}</span>
+          )}
+        </div>
+
+        <p className="text-[12px] text-[#6B7280] mt-1.5 line-clamp-1 leading-relaxed">
+          {description}
+        </p>
+      </div>
+
+      {/* Right: 88x88 Square Food Thumbnail + Overlapping White + ADD / Stepper */}
+      <div className="flex flex-col items-center shrink-0 w-[92px]">
+        <div className="w-[88px] h-[88px] rounded-xl overflow-hidden border border-[#E8ECF0] bg-[#FDF6EE] flex flex-col items-center justify-center relative">
+          {hasValidImage ? (
             <img
               src={product.imageUrl}
               alt={product.name.en}
               loading="lazy"
+              onError={() => setImgFailed(true)}
               className="w-full h-full object-cover"
             />
           ) : (
-            <span className="text-4xl select-none drop-shadow-xs" role="img" aria-label={product.name.en}>
-              {product.emoji}
-            </span>
-          )}
-
-          {discountPct > 0 && (
-            <span className="absolute top-1.5 left-1.5 bg-emerald-600 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-md shadow-xs">
-              {discountPct}% OFF
-            </span>
-          )}
-
-          <span className="absolute bottom-1.5 left-1.5 bg-white/90 backdrop-blur-xs text-slate-800 text-[9px] font-bold px-1.5 py-0.5 rounded-md border border-slate-200/70">
-            {product.category}
-          </span>
-        </div>
-
-        {/* ETA Pill */}
-        <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md mb-1">
-          <Clock className="w-2.5 h-2.5 text-emerald-600" />
-          <span>{currentVillage.etaRange}</span>
-        </div>
-
-        {/* Title & Unit */}
-        <h3 className="text-[13px] font-bold text-slate-900 leading-snug line-clamp-2 min-h-[34px]">
-          {product.name[lang]}
-        </h3>
-        <p className="text-[11px] font-medium text-slate-500 mt-0.5 truncate">
-          {product.unit[lang]}
-        </p>
-      </div>
-
-      {/* Price + ADD Stepper */}
-      <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
-        <div>
-          <div className="text-sm font-extrabold text-slate-900 leading-none">
-            ₹{product.price}
-          </div>
-          {product.mrp > product.price && (
-            <div className="text-[10px] text-slate-400 line-through font-medium mt-0.5">
-              ₹{product.mrp}
+            <div className="w-full h-full flex flex-col items-center justify-center bg-[#FDF6EE] px-1">
+              <span className="text-3xl leading-none select-none" role="img" aria-label={product.name.en}>
+                {product.emoji || '☕'}
+              </span>
+              <span className="text-[9px] font-semibold text-[#9A3412]/70 mt-1 truncate max-w-full">
+                {product.category}
+              </span>
             </div>
           )}
         </div>
 
-        {qty === 0 ? (
-          <button
-            type="button"
-            disabled={isClosed}
-            onClick={() => addToCart(product.id)}
-            className="px-3.5 py-1.5 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 hover:bg-emerald-600 hover:text-white disabled:opacity-45 disabled:hover:bg-emerald-50 disabled:hover:text-emerald-700 text-emerald-700 font-extrabold text-xs tracking-wide transition active:scale-95"
-          >
-            {isClosed ? (lang === 'hi' ? 'बंद' : 'CLOSED') : t('add', lang)}
-          </button>
-        ) : (
-          <div className="inline-flex items-center bg-emerald-600 text-white rounded-xl overflow-hidden shadow-xs">
+        {/* Overlapping Swiggy/Zomato Style ADD / Stepper */}
+        <div className="-mt-3.5 z-10 w-[76px]">
+          {qty === 0 ? (
             <button
               type="button"
-              onClick={() => decrementCart(product.id)}
-              aria-label="Decrease quantity"
-              className="px-2 py-1.5 hover:bg-emerald-700 active:bg-emerald-800 transition"
-            >
-              <Minus className="w-3.5 h-3.5 stroke-[2.8]" />
-            </button>
-            <span className="px-1.5 text-xs font-extrabold min-w-[20px] text-center">{qty}</span>
-            <button
-              type="button"
+              disabled={isClosed}
               onClick={() => addToCart(product.id)}
-              aria-label="Increase quantity"
-              className="px-2 py-1.5 hover:bg-emerald-700 active:bg-emerald-800 transition"
+              className="w-full py-1.5 rounded-lg bg-white hover:bg-[#F0FDF4] disabled:bg-slate-50 disabled:text-slate-400 text-[#15803D] border border-[#E8ECF0] shadow-[0_2px_6px_rgba(0,0,0,0.08)] text-[12px] font-bold tracking-wide transition active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
+              {isClosed ? (lang === 'hi' ? 'बंद' : 'CLOSED') : lang === 'hi' ? '+ जोड़ें' : '+ ADD'}
             </button>
-          </div>
-        )}
+          ) : (
+            <div className="w-full py-1 px-1.5 rounded-lg bg-[#15803D] text-white shadow-[0_2px_6px_rgba(21,128,61,0.28)] flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => decrementCart(product.id)}
+                aria-label="Decrease quantity"
+                className="p-0.5 hover:bg-white/15 rounded"
+              >
+                <Minus className="w-3.5 h-3.5 stroke-[2.5]" />
+              </button>
+              <span className="text-[12px] font-bold tabular-nums">{qty}</span>
+              <button
+                type="button"
+                onClick={() => addToCart(product.id)}
+                aria-label="Increase quantity"
+                className="p-0.5 hover:bg-white/15 rounded"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

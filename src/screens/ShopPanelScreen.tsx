@@ -31,13 +31,19 @@ import { playOrderBeepOnce } from '../utils/soundAlert';
 
 const SHOP_SESSION_KEY = 'asho_shop_store_id_v1';
 
-const STATUS_FLOW: { id: OrderStatus; label: string; nextLabel?: string; nextStatus?: OrderStatus; cls: string }[] = [
-  { id: 'pending', label: 'Pending', nextLabel: 'Accept Order', nextStatus: 'accepted', cls: 'bg-amber-100 text-amber-800' },
-  { id: 'accepted', label: 'Accepted', nextLabel: 'Start Preparing', nextStatus: 'preparing', cls: 'bg-sky-100 text-sky-800' },
-  { id: 'preparing', label: 'Preparing', nextLabel: 'Out for Delivery', nextStatus: 'out_for_delivery', cls: 'bg-orange-100 text-orange-800' },
-  { id: 'out_for_delivery', label: 'Out for Delivery', nextLabel: 'Mark Delivered', nextStatus: 'delivered', cls: 'bg-indigo-100 text-indigo-800' },
-  { id: 'delivered', label: 'Delivered', cls: 'bg-emerald-100 text-emerald-800' },
-  { id: 'cancelled', label: 'Cancelled', cls: 'bg-rose-100 text-rose-700' },
+const STATUS_META: {
+  id: OrderStatus;
+  label: string;
+  nextLabel?: string;
+  nextStatus?: OrderStatus;
+  cls: string;
+}[] = [
+  { id: 'pending', label: 'Pending', nextLabel: 'Accept Order', nextStatus: 'accepted', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
+  { id: 'accepted', label: 'Accepted', nextLabel: 'Start Preparing', nextStatus: 'preparing', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'preparing', label: 'Preparing', nextLabel: 'Out for Delivery', nextStatus: 'out_for_delivery', cls: 'bg-[#FFF7ED] text-[#EA580C]' },
+  { id: 'out_for_delivery', label: 'Out for Delivery', nextLabel: 'Mark Delivered', nextStatus: 'delivered', cls: 'bg-indigo-50 text-indigo-700' },
+  { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
+  { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
 ];
 
 interface MenuFormState {
@@ -78,7 +84,6 @@ export const ShopPanelScreen: React.FC = () => {
     showToast,
   } = useApp();
 
-  // Shopkeeper Login Session
   const [loggedStoreId, setLoggedStoreId] = useState<string | null>(() => {
     try {
       return sessionStorage.getItem(SHOP_SESSION_KEY);
@@ -90,13 +95,11 @@ export const ShopPanelScreen: React.FC = () => {
   const [passcodeInput, setPasscodeInput] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  // Panel State
   const [tab, setTab] = useState<'orders' | 'menu'>('orders');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'active' | 'all'>('active');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Menu Editor State (Direct file upload to `menu-images`, NO URL input)
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formState, setFormState] = useState<MenuFormState>(EMPTY_MENU_FORM);
@@ -145,7 +148,6 @@ export const ShopPanelScreen: React.FC = () => {
     } catch {
       // ignore
     }
-    // Warm up Web Audio on login gesture so realtime alerts play reliably
     if (soundEnabled) playOrderBeepOnce();
   };
 
@@ -169,7 +171,7 @@ export const ShopPanelScreen: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setFormError('Please select a valid image file.');
+      setFormError('Please choose an image file.');
       return;
     }
     setSelectedFile(file);
@@ -220,16 +222,13 @@ export const ShopPanelScreen: React.FC = () => {
     setIsSavingItem(true);
     try {
       let finalImageUrl = formState.existingImageUrl;
-
       if (selectedFile) {
         if (isSupabaseConfigured) {
           const uploaded = await uploadMenuImage(selectedFile, activeStore.id);
           if (uploaded.publicUrl) {
             finalImageUrl = uploaded.publicUrl;
           } else {
-            showToast(
-              `Image upload warning (${uploaded.errorMessage}) — using local preview.`
-            );
+            showToast(`Storage warning (${uploaded.errorMessage}) — saved with local preview.`);
             finalImageUrl = previewDataUrl;
           }
         } else {
@@ -254,7 +253,7 @@ export const ShopPanelScreen: React.FC = () => {
         mrp: Math.round(priceNum),
         emoji: '☕',
         imageUrl: finalImageUrl,
-        bgTint: 'bg-amber-50',
+        bgTint: 'bg-[#FDF6EE]',
         isBestseller: false,
         inStock: formState.inStock,
         searchKeywords: [formState.name.trim().toLowerCase(), formState.category.toLowerCase()],
@@ -270,31 +269,35 @@ export const ShopPanelScreen: React.FC = () => {
     }
   };
 
-  // ==================== LOGIN SCREEN ====================
+  // ==================== CLEAN LOGIN VIEW ====================
   if (!activeStore) {
     return (
-      <div className="px-4 pt-8 pb-16">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-lg overflow-hidden">
-          <div className="bg-gradient-to-r from-amber-600 to-orange-600 text-white p-5">
+      <div className="min-h-screen flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-5">
+          <div>
             <Link
               to="/"
-              className="inline-flex items-center gap-1 text-xs font-bold text-amber-100 hover:text-white mb-3"
+              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827] mb-4"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Asho Customer App</span>
+              Back to Customer App
             </Link>
-            <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center mb-3">
-              <Coffee className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center mb-3">
+              <Coffee className="w-5 h-5" />
             </div>
-            <h1 className="text-xl font-extrabold">Cafe Owner Panel</h1>
-            <p className="text-xs text-amber-50 mt-1">
-              Manage live orders, assign delivery boys, and update your Cafe menu.
+            <h1 className="font-heading text-[20px] font-bold text-[#111827]">
+              Cafe Partner Login
+            </h1>
+            <p className="text-[13px] text-[#6B7280] mt-1">
+              Manage incoming orders, assign riders, and update your cafe menu.
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="p-5 space-y-3.5">
+          <form onSubmit={handleLogin} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Owner Email</label>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                Owner Email
+              </label>
               <input
                 type="email"
                 required
@@ -304,12 +307,12 @@ export const ShopPanelScreen: React.FC = () => {
                   setLoginError('');
                 }}
                 placeholder="cafe@asho.in"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold focus:outline-none focus:border-amber-500"
+                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Passcode</label>
+              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Passcode</label>
               <input
                 type="password"
                 inputMode="numeric"
@@ -320,23 +323,23 @@ export const ShopPanelScreen: React.FC = () => {
                   setLoginError('');
                 }}
                 placeholder="••••"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-extrabold tracking-widest focus:outline-none focus:border-amber-500"
+                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] font-bold tracking-widest text-[#111827] focus:outline-none focus:border-[#EA580C]"
               />
-              <p className="text-[11px] text-slate-400 mt-1">
-                Default seeded login: <span className="font-mono font-bold">cafe@asho.in</span> /{' '}
-                <span className="font-mono font-bold">1234</span>
+              <p className="text-[11px] text-[#6B7280] mt-1.5">
+                Default demo login: <span className="font-mono font-semibold">cafe@asho.in</span> /{' '}
+                <span className="font-mono font-semibold">1234</span>
               </p>
             </div>
 
             {loginError && (
-              <p className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+              <p className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-xl">
                 {loginError}
               </p>
             )}
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-sm shadow-lg shadow-amber-600/20 transition"
+              className="w-full py-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-semibold text-[14px] transition"
             >
               Sign In to Cafe Panel
             </button>
@@ -346,7 +349,9 @@ export const ShopPanelScreen: React.FC = () => {
     );
   }
 
-  // Incoming alert order matching this store
+  const displayStoreName =
+    activeStore.name.en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : activeStore.name.en;
+
   const popupOrder =
     latestIncomingOrder &&
     (latestIncomingOrder.storeId === activeStore.id || stores.length === 1)
@@ -357,90 +362,111 @@ export const ShopPanelScreen: React.FC = () => {
     ? Boolean(getCustomerByPhone(popupOrder.customerPhone)?.isDefaulter)
     : false;
 
-  // ==================== CAFE OWNER DASHBOARD ====================
+  // ==================== RESPONSIVE SHOPKEEPER WORKSPACE ====================
   return (
     <div className="pb-12">
-      {/* Sticky Shopkeeper Header */}
-      <header className="sticky top-0 z-30 bg-slate-900 text-white px-4 py-3.5 shadow-md space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
-              ASHO CAFE OWNER PANEL
-            </p>
-            <h1 className="text-base font-extrabold truncate">{activeStore.name.en}</h1>
+      {/* Crisp White Sticky Partner Header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-[#E8ECF0] px-4 lg:px-6 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center shrink-0">
+              <Coffee className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-[#6B7280] leading-none">
+                Cafe Partner Panel
+              </p>
+              <h1 className="font-heading text-[16px] font-bold text-[#111827] truncate mt-0.5">
+                {displayStoreName}
+              </h1>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Store Open / Closed Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void toggleStoreOpen(activeStore.id)}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition ${
+              className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border transition ${
                 activeStore.isOpen
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'bg-rose-600 text-white'
+                  ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
+                  : 'bg-[#FEF2F2] text-[#991B1B] border-red-200'
               }`}
             >
-              {activeStore.isOpen ? '● OPEN' : '● CLOSED'}
+              {activeStore.isOpen ? '● Open' : '● Closed'}
             </button>
 
-            {/* Sound On / Off Toggle */}
             <button
               type="button"
               onClick={handleToggleSound}
-              title={soundEnabled ? 'Sound Alert ON' : 'Sound Alert OFF'}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${
-                soundEnabled ? 'bg-white/15 text-emerald-300' : 'bg-white/10 text-slate-400'
+              className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border inline-flex items-center gap-1.5 transition ${
+                soundEnabled
+                  ? 'bg-white text-[#111827] border-[#E8ECF0]'
+                  : 'bg-[#F5F7FA] text-[#6B7280] border-[#E8ECF0]'
               }`}
             >
-              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span>{soundEnabled ? 'Sound' : 'Muted'}</span>
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#15803D]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleLogout}
               aria-label="Logout"
-              className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
+              className="w-8 h-8 rounded-full border border-[#E8ECF0] text-[#6B7280] hover:text-[#111827] flex items-center justify-center"
             >
               <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Orders / Menu Tab Switcher */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* Clean Underline / Pill Tabs */}
+        <div className="mt-3 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setTab('orders')}
-            className={`py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
+            className={`px-4 py-2 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 transition ${
               tab === 'orders'
-                ? 'bg-amber-400 text-slate-950'
-                : 'bg-white/10 text-white hover:bg-white/15'
+                ? 'bg-[#111827] text-white'
+                : 'bg-[#F5F7FA] text-[#6B7280] hover:text-[#111827]'
             }`}
           >
             <ClipboardList className="w-4 h-4" />
-            <span>Orders ({orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled').length} active)</span>
+            <span>
+              Orders (
+              {orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled').length})
+            </span>
           </button>
+
           <button
             type="button"
             onClick={() => setTab('menu')}
-            className={`py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
+            className={`px-4 py-2 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 transition ${
               tab === 'menu'
-                ? 'bg-amber-400 text-slate-950'
-                : 'bg-white/10 text-white hover:bg-white/15'
+                ? 'bg-[#111827] text-white'
+                : 'bg-[#F5F7FA] text-[#6B7280] hover:text-[#111827]'
             }`}
           >
             <UtensilsCrossed className="w-4 h-4" />
             <span>Menu ({storeProducts.length})</span>
           </button>
+
+          <Link
+            to="/"
+            className="ml-auto text-[12px] font-medium text-[#6B7280] hover:text-[#111827]"
+          >
+            Customer App →
+          </Link>
         </div>
       </header>
 
       {/* ==================== ORDERS TAB ==================== */}
       {tab === 'orders' && (
-        <div className="p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="p-4 lg:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
               {(
                 [
@@ -448,17 +474,17 @@ export const ShopPanelScreen: React.FC = () => {
                   { id: 'pending', label: 'Pending' },
                   { id: 'preparing', label: 'Preparing' },
                   { id: 'delivered', label: 'Delivered' },
-                  { id: 'all', label: 'All' },
+                  { id: 'all', label: 'All Orders' },
                 ] as const
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setStatusFilter(f.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0 ${
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border shrink-0 transition ${
                     statusFilter === f.id
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                      ? 'bg-[#EA580C] text-white border-[#EA580C]'
+                      : 'bg-white text-[#6B7280] border-[#E8ECF0] hover:text-[#111827]'
                   }`}
                 >
                   {f.label}
@@ -473,140 +499,144 @@ export const ShopPanelScreen: React.FC = () => {
                 await refreshOrdersFromSupabase();
                 setIsRefreshing(false);
               }}
-              className="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 inline-flex items-center gap-1"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#E8ECF0] text-[12px] font-semibold text-[#111827] inline-flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               Sync
             </button>
           </div>
 
           {storeOrders.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs font-bold text-slate-500">
-              No orders in this view. New orders pop up live automatically with a beep!
+            <div className="card-surface rounded-2xl p-10 text-center text-[13px] text-[#6B7280]">
+              No orders in this filter. Incoming orders pop up live automatically with sound alert.
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {storeOrders.map((order) => {
-                const flow = STATUS_FLOW.find((s) => s.id === order.status) ?? STATUS_FLOW[0];
-                const cust = getCustomerByPhone(order.customerPhone);
-                const isDefaulter = Boolean(cust?.isDefaulter);
+                const flow = STATUS_META.find((s) => s.id === order.status) ?? STATUS_META[0];
+                const isDefaulter = Boolean(getCustomerByPhone(order.customerPhone)?.isDefaulter);
 
                 return (
                   <div
                     key={order.id}
-                    className={`bg-white rounded-2xl border p-3.5 space-y-3 shadow-2xs ${
-                      order.status === 'pending'
-                        ? 'border-amber-400 ring-2 ring-amber-100'
-                        : 'border-slate-200'
+                    className={`card-surface rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                      order.status === 'pending' ? 'border-[#EA580C]' : ''
                     }`}
                   >
-                    {/* Header */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-extrabold text-slate-900">{order.id}</span>
-                          <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${flow.cls}`}>
-                            {flow.label}
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
-                              order.paymentMode === 'upi'
-                                ? 'bg-indigo-100 text-indigo-800'
-                                : 'bg-amber-50 text-amber-800'
-                            }`}
-                          >
-                            {order.paymentMode === 'upi'
-                              ? `UPI ${order.paymentStatus === 'paid' ? 'PAID ✓' : ''}`
-                              : 'COD'}
-                          </span>
-                          {isDefaulter && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-600 text-white inline-flex items-center gap-0.5">
-                              <AlertTriangle className="w-2.5 h-2.5" />
-                              DEFAULTER
+                    <div className="space-y-3">
+                      {/* Order ID + Pills + Total */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-heading text-[14px] font-bold text-[#111827]">
+                              {order.id}
                             </span>
-                          )}
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${flow.cls}`}>
+                              {flow.label}
+                            </span>
+                            {isDefaulter && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] inline-flex items-center gap-0.5">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                DEFAULTER
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#6B7280] mt-1">
+                            {order.createdAt} •{' '}
+                            <span className="uppercase font-semibold text-[#111827]">
+                              {order.paymentMode}
+                              {order.paymentStatus === 'paid' ? ' (PAID)' : ''}
+                            </span>
+                          </p>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">{order.createdAt}</p>
-                      </div>
-                      <span className="text-base font-extrabold text-slate-900">₹{order.total}</span>
-                    </div>
-
-                    {/* Customer Info & Tap-to-Call */}
-                    <div className="bg-slate-50 rounded-xl p-2.5 text-xs space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-slate-900">{order.customerName}</span>
-                        <a
-                          href={`tel:${order.customerPhone}`}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-extrabold inline-flex items-center gap-1"
-                        >
-                          <Phone className="w-3 h-3" />
-                          {order.customerPhone}
-                        </a>
-                      </div>
-                      <p className="text-[11px] text-slate-600 flex items-start gap-1">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>{order.villageName.en}</strong> — {order.landmark}
+                        <span className="font-heading text-[16px] font-bold text-[#111827] tabular-nums">
+                          ₹{order.total}
                         </span>
-                      </p>
-                    </div>
+                      </div>
 
-                    {/* Items */}
-                    <div className="space-y-1 text-xs border-t border-slate-100 pt-2">
-                      {order.items.map((it) => (
-                        <div key={`${order.id}-${it.productId}`} className="flex justify-between">
-                          <span className="font-semibold text-slate-800">
-                            {it.name.en} × {it.quantity}
+                      {/* Customer Contact + Village */}
+                      <div className="bg-[#F5F7FA] rounded-xl p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-semibold text-[#111827] truncate">
+                            {order.customerName}
                           </span>
-                          <span className="font-bold text-slate-900">₹{it.price * it.quantity}</span>
+                          <a
+                            href={`tel:${order.customerPhone}`}
+                            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#F0FDF4] border border-green-200 text-[#15803D] text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Phone className="w-3 h-3" />
+                            {order.customerPhone}
+                          </a>
                         </div>
-                      ))}
+                        <p className="text-[12px] text-[#6B7280] flex items-start gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
+                          <span>
+                            <strong className="text-[#111827]">{order.villageName.en}</strong> —{' '}
+                            {order.landmark}
+                          </span>
+                        </p>
+                      </div>
+
+                      {/* Items List */}
+                      <div className="space-y-1 text-[13px] pt-1 border-t border-[#E8ECF0] tabular-nums">
+                        {order.items.map((it) => (
+                          <div key={`${order.id}-${it.productId}`} className="flex justify-between">
+                            <span className="text-[#111827]">
+                              {it.name.en} × {it.quantity}
+                            </span>
+                            <span className="font-semibold text-[#111827]">
+                              ₹{it.price * it.quantity}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
-                    {/* Assign Delivery Boy Dropdown */}
-                    <div className="flex items-center gap-2">
-                      <Bike className="w-4 h-4 text-slate-400 shrink-0" />
-                      <select
-                        value={order.deliveryPartnerId || ''}
-                        onChange={(e) =>
-                          void assignOrderDeliveryPartner(order.id, e.target.value || null)
-                        }
-                        aria-label={`Assign delivery boy for ${order.id}`}
-                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
-                      >
-                        <option value="">-- Assign Delivery Boy --</option>
-                        {deliveryPartners
-                          .filter((dp) => dp.isActive)
-                          .map((dp) => (
-                            <option key={dp.id} value={dp.id}>
-                              {dp.name} ({dp.phone}) ★ {dp.avgRating.toFixed(1)}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
+                    {/* Footer Controls: Assign Rider + 1-Tap Status */}
+                    <div className="space-y-2 pt-2 border-t border-[#E8ECF0]">
+                      <div className="flex items-center gap-2">
+                        <Bike className="w-4 h-4 text-[#6B7280] shrink-0" />
+                        <select
+                          value={order.deliveryPartnerId || ''}
+                          onChange={(e) =>
+                            void assignOrderDeliveryPartner(order.id, e.target.value || null)
+                          }
+                          aria-label={`Assign delivery boy for ${order.id}`}
+                          className="flex-1 rounded-xl border border-[#E8ECF0] bg-white px-2.5 py-2 text-[12px] font-medium text-[#111827] focus:outline-none focus:border-[#EA580C]"
+                        >
+                          <option value="">Assign Delivery Boy</option>
+                          {deliveryPartners
+                            .filter((dp) => dp.isActive)
+                            .map((dp) => (
+                              <option key={dp.id} value={dp.id}>
+                                {dp.name} (★ {dp.avgRating.toFixed(1)})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
 
-                    {/* 1-Tap Status Progression Buttons */}
-                    {order.status !== 'delivered' && order.status !== 'cancelled' && (
-                      <div className="flex items-center gap-2 pt-1">
-                        {flow.nextStatus && (
+                      {order.status !== 'delivered' && order.status !== 'cancelled' && (
+                        <div className="flex items-center gap-2">
+                          {flow.nextStatus && (
+                            <button
+                              type="button"
+                              onClick={() => void updateOrderStatus(order.id, flow.nextStatus!)}
+                              className="flex-1 py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>{flow.nextLabel}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => void updateOrderStatus(order.id, flow.nextStatus!)}
-                            className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-xs transition"
+                            onClick={() => void updateOrderStatus(order.id, 'cancelled')}
+                            className="px-3 py-2.5 rounded-xl border border-[#E8ECF0] hover:bg-[#FEF2F2] hover:border-[#FECACA] text-[#991B1B] text-[12px] font-semibold transition"
                           >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>{flow.nextLabel}</span>
+                            Cancel
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void updateOrderStatus(order.id, 'cancelled')}
-                          className="px-3 py-2.5 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-600 text-xs font-extrabold transition"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -617,55 +647,57 @@ export const ShopPanelScreen: React.FC = () => {
 
       {/* ==================== MENU TAB ==================== */}
       {tab === 'menu' && (
-        <div className="p-3.5 space-y-3">
+        <div className="p-4 lg:p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              Cafe Menu Items ({storeProducts.length})
+            <h2 className="font-heading text-[16px] font-bold text-[#111827]">
+              Cafe Menu ({storeProducts.length})
             </h2>
             <button
               type="button"
               onClick={openAddItem}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-xs"
+              className="px-4 py-2 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition"
             >
               <Plus className="w-4 h-4" />
               Add Item
             </button>
           </div>
 
-          {/* Add / Edit Item Form — Direct Camera/Gallery Upload Only (NO Image URL Input) */}
           {isFormOpen && (
             <form
               onSubmit={(e) => void handleSaveMenuItem(e)}
-              className="bg-white rounded-2xl border-2 border-amber-400 p-4 space-y-3 shadow-md"
+              className="card-surface rounded-2xl p-5 space-y-3.5 max-w-xl border-[#EA580C]/40"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-slate-900">
+                <h3 className="font-heading text-[15px] font-bold text-[#111827]">
                   {formState.id ? 'Edit Menu Item' : 'Add New Menu Item'}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}
-                  className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                  className="w-7 h-7 rounded-full bg-[#F5F7FA] flex items-center justify-center text-[#6B7280]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Item Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={formState.name}
-                  onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
-                  placeholder="e.g., Paneer Momos"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Price (₹) *</label>
+                  <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                    Item Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formState.name}
+                    onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
+                    placeholder="e.g., Paneer Momos"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] focus:outline-none focus:border-[#EA580C]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                    Price (₹) *
+                  </label>
                   <input
                     type="number"
                     required
@@ -673,15 +705,20 @@ export const ShopPanelScreen: React.FC = () => {
                     value={formState.price}
                     onChange={(e) => setFormState((s) => ({ ...s, price: e.target.value }))}
                     placeholder="60"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-extrabold focus:outline-none focus:border-emerald-500"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] font-semibold focus:outline-none focus:border-[#EA580C]"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Category</label>
+                  <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                    Category
+                  </label>
                   <select
                     value={formState.category}
                     onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-bold focus:outline-none focus:border-emerald-500"
+                    className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-medium"
                   >
                     {CAFE_MENU_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
@@ -690,25 +727,24 @@ export const ShopPanelScreen: React.FC = () => {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+                    Serving Unit
+                  </label>
+                  <input
+                    type="text"
+                    value={formState.unit}
+                    onChange={(e) => setFormState((s) => ({ ...s, unit: e.target.value }))}
+                    placeholder="8 Pieces / 1 Cup"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
+                  />
+                </div>
               </div>
 
+              {/* Direct Image Upload from Phone Camera/Gallery -> Supabase Storage `menu-images` */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Serving Size / Unit
-                </label>
-                <input
-                  type="text"
-                  value={formState.unit}
-                  onChange={(e) => setFormState((s) => ({ ...s, unit: e.target.value }))}
-                  placeholder="e.g., 8 Pieces / 1 Cup"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {/* Direct Phone Camera / Gallery Image Upload to `menu-images` bucket */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Item Photo (Camera / Gallery Upload)
+                <label className="block text-[12px] font-medium text-[#6B7280] mb-1.5">
+                  Item Photo (Camera / Gallery)
                 </label>
                 <input
                   ref={fileInputRef}
@@ -718,16 +754,12 @@ export const ShopPanelScreen: React.FC = () => {
                   className="hidden"
                 />
                 {previewDataUrl ? (
-                  <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                    <img
-                      src={previewDataUrl}
-                      alt="Menu preview"
-                      className="w-full h-36 object-cover"
-                    />
+                  <div className="relative rounded-xl overflow-hidden border border-[#E8ECF0] bg-[#F5F7FA]">
+                    <img src={previewDataUrl} alt="Preview" className="w-full h-36 object-cover" />
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="absolute bottom-2 right-2 px-2.5 py-1.5 rounded-lg bg-slate-900/80 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                      className="absolute bottom-2.5 right-2.5 px-3 py-1.5 rounded-lg bg-[#111827]/85 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                     >
                       <Camera className="w-3.5 h-3.5" />
                       Change Photo
@@ -737,26 +769,26 @@ export const ShopPanelScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="w-full py-5 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/50 hover:bg-amber-50 text-amber-900 text-xs font-extrabold flex flex-col items-center justify-center gap-1.5 transition"
+                    className="w-full py-5 rounded-xl border border-dashed border-slate-300 bg-[#F5F7FA] hover:bg-[#FFF7ED] hover:border-[#EA580C] text-[#6B7280] hover:text-[#EA580C] text-[12px] font-semibold flex flex-col items-center gap-1.5 transition"
                   >
-                    <Camera className="w-5 h-5 text-amber-600" />
-                    <span>Tap to Upload Photo from Phone / Gallery</span>
+                    <Camera className="w-5 h-5" />
+                    <span>Upload Photo from Phone / Gallery</span>
                   </button>
                 )}
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[#111827] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={formState.inStock}
                   onChange={(e) => setFormState((s) => ({ ...s, inStock: e.target.checked }))}
-                  className="w-4 h-4 accent-emerald-600"
+                  className="w-4 h-4 accent-[#15803D]"
                 />
                 Available (In Stock)
               </label>
 
               {formError && (
-                <p className="text-xs font-bold text-rose-600 bg-rose-50 px-3 py-2 rounded-xl">
+                <p className="text-[12px] text-[#991B1B] bg-[#FEF2F2] px-3 py-2 rounded-xl">
                   {formError}
                 </p>
               )}
@@ -764,7 +796,7 @@ export const ShopPanelScreen: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSavingItem}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2"
+                className="w-full py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2"
               >
                 {isSavingItem && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>{isSavingItem ? 'Uploading & Saving...' : formState.id ? 'Update Item' : 'Add to Menu'}</span>
@@ -772,44 +804,40 @@ export const ShopPanelScreen: React.FC = () => {
             </form>
           )}
 
-          {/* Menu Items List */}
-          <div className="space-y-2">
+          {/* Responsive Menu Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {storeProducts.map((item) => {
               const available = item.inStock !== false;
               return (
                 <div
                   key={item.id}
-                  className={`bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5 ${
-                    available ? 'border-slate-200' : 'border-rose-200 bg-rose-50/30 opacity-85'
+                  className={`card-surface rounded-2xl p-3.5 flex items-center justify-between gap-3 ${
+                    available ? '' : 'opacity-70'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center text-2xl shrink-0 overflow-hidden border border-slate-100">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 rounded-xl bg-[#FDF6EE] border border-[#E8ECF0] flex items-center justify-center text-xl shrink-0 overflow-hidden">
                       {item.imageUrl ? (
-                        <img
-                          src={item.imageUrl}
-                          alt={item.name.en}
-                          className="w-full h-full object-cover"
-                        />
+                        <img src={item.imageUrl} alt={item.name.en} className="w-full h-full object-cover" />
                       ) : (
                         item.emoji
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-slate-900 truncate">
+                      <p className="font-heading text-[14px] font-bold text-[#111827] truncate">
                         {item.name.en}
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[12px] text-[#6B7280] tabular-nums">
                         ₹{item.price} • {item.category}
                       </p>
                       <span
-                        className={`inline-block mt-0.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                        className={`inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                           available
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-rose-100 text-rose-700'
+                            ? 'bg-[#F0FDF4] text-[#15803D]'
+                            : 'bg-[#FEF2F2] text-[#991B1B]'
                         }`}
                       >
-                        {available ? 'AVAILABLE' : 'OUT OF STOCK'}
+                        {available ? 'Available' : 'Out of Stock'}
                       </span>
                     </div>
                   </div>
@@ -821,7 +849,7 @@ export const ShopPanelScreen: React.FC = () => {
                       aria-checked={available}
                       onClick={() => void toggleProductStock(item.id)}
                       className={`w-10 h-6 rounded-full transition relative ${
-                        available ? 'bg-emerald-600' : 'bg-slate-300'
+                        available ? 'bg-[#15803D]' : 'bg-slate-200'
                       }`}
                     >
                       <span
@@ -835,7 +863,7 @@ export const ShopPanelScreen: React.FC = () => {
                       type="button"
                       onClick={() => openEditItem(item)}
                       aria-label={`Edit ${item.name.en}`}
-                      className="w-8 h-8 rounded-xl border border-slate-200 hover:bg-emerald-50 text-slate-700 flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#111827] flex items-center justify-center"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -847,7 +875,7 @@ export const ShopPanelScreen: React.FC = () => {
                           void deleteProduct(item.id);
                           setConfirmDeleteId(null);
                         }}
-                        className="px-2 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold"
+                        className="px-2 py-1.5 rounded-lg bg-[#DC2626] text-white text-[11px] font-semibold"
                       >
                         Delete?
                       </button>
@@ -856,7 +884,7 @@ export const ShopPanelScreen: React.FC = () => {
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
                         aria-label={`Delete ${item.name.en}`}
-                        className="w-8 h-8 rounded-xl border border-slate-200 hover:bg-rose-50 text-rose-600 flex items-center justify-center"
+                        className="w-8 h-8 rounded-lg border border-[#E8ECF0] hover:bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -869,7 +897,6 @@ export const ShopPanelScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Real-Time New Order Popup + Repeating Beep */}
       <NewOrderAlertModal
         order={popupOrder}
         isDefaulter={popupIsDefaulter}

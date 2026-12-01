@@ -20,7 +20,6 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
   onAccept,
   onViewOnly,
 }) => {
-  // Play repeating Web Audio API beep while popup is visible & sound is ON
   useEffect(() => {
     if (!order || !soundEnabled) return;
     const stopAlert = startRepeatingOrderAlert();
@@ -32,19 +31,19 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
   if (!order) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4">
-      <div className="w-full max-w-[420px] bg-white rounded-3xl shadow-2xl overflow-hidden border-2 border-emerald-500 animate-in zoom-in-95 duration-200">
-        {/* Flashing Urgent Header */}
-        <div className="bg-gradient-to-r from-emerald-600 to-green-600 text-white px-5 py-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center animate-bounce">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/60 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-[420px] bg-white rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden">
+        {/* Crisp Accent Header */}
+        <div className="bg-[#EA580C] text-white px-5 py-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center animate-bounce">
               <BellRing className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-100">
-                NEW INCOMING ORDER
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-orange-100">
+                New Incoming Order
               </p>
-              <h2 className="text-lg font-extrabold leading-tight">
+              <h2 className="font-heading text-[17px] font-bold leading-tight tabular-nums">
                 {order.id} • ₹{order.total}
               </h2>
             </div>
@@ -54,7 +53,7 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
             <button
               type="button"
               onClick={onToggleSound}
-              title={soundEnabled ? 'Mute alert sound' : 'Unmute alert sound'}
+              title={soundEnabled ? 'Mute alert' : 'Unmute alert'}
               className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
@@ -62,7 +61,7 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
             <button
               type="button"
               onClick={onViewOnly}
-              aria-label="Dismiss popup"
+              aria-label="Close"
               className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
             >
               <X className="w-4 h-4" />
@@ -70,76 +69,73 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
           </div>
         </div>
 
-        {/* Order Details */}
+        {/* Details */}
         <div className="p-4 space-y-3">
           {isDefaulter && (
-            <div className="rounded-xl bg-rose-600 text-white px-3 py-2 text-xs font-extrabold flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>DEFAULTER ALERT — Flagged customer number!</span>
+            <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] px-3 py-2 text-[12px] font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626]" />
+              <span>DEFAULTER — Flagged customer number</span>
             </div>
           )}
 
-          <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 space-y-1.5 text-xs">
+          <div className="bg-[#F5F7FA] rounded-xl border border-[#E8ECF0] p-3 space-y-1.5 text-[12px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-extrabold text-slate-900">{order.customerName}</span>
+              <span className="font-bold text-[#111827]">{order.customerName}</span>
               <span
-                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${
                   order.paymentMode === 'upi'
-                    ? 'bg-indigo-100 text-indigo-800'
-                    : 'bg-amber-100 text-amber-800'
+                    ? 'bg-[#F0FDF4] text-[#15803D]'
+                    : 'bg-[#FFF7ED] text-[#C2410C]'
                 }`}
               >
                 {order.paymentMode === 'upi'
-                  ? `UPI (${order.paymentStatus === 'paid' ? 'PAID ✓' : order.paymentStatus})`
-                  : `COD • ₹${order.total}`}
+                  ? `UPI ${order.paymentStatus === 'paid' ? 'PAID' : ''}`
+                  : `COD ₹${order.total}`}
               </span>
             </div>
 
             <a
               href={`tel:${order.customerPhone}`}
-              className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+              className="inline-flex items-center gap-1 font-semibold text-[#15803D] hover:underline"
             >
-              <Phone className="w-3 h-3" />
+              <Phone className="w-3.5 h-3.5" />
               {order.customerPhone}
             </a>
 
-            <p className="text-slate-600 flex items-start gap-1">
-              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+            <p className="text-[#6B7280] flex items-start gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
               <span>
-                <strong>{order.villageName.en}</strong> — {order.landmark}
+                <strong className="text-[#111827]">{order.villageName.en}</strong> — {order.landmark}
               </span>
             </p>
           </div>
 
-          {/* Items List */}
-          <div className="rounded-2xl border border-slate-200 p-3 space-y-1.5 max-h-40 overflow-y-auto">
-            <p className="text-[10px] font-extrabold uppercase text-slate-400">Ordered Items</p>
+          <div className="rounded-xl border border-[#E8ECF0] p-3 space-y-1.5 max-h-40 overflow-y-auto tabular-nums">
             {order.items.map((item) => (
               <div
                 key={`${order.id}-${item.productId}`}
-                className="flex items-center justify-between text-xs font-semibold text-slate-800"
+                className="flex items-center justify-between text-[13px] text-[#111827]"
               >
                 <span>
                   {item.name.en} × {item.quantity}
                 </span>
-                <span className="font-extrabold">₹{item.price * item.quantity}</span>
+                <span className="font-semibold">₹{item.price * item.quantity}</span>
               </div>
             ))}
           </div>
 
-          {/* Actions */}
           <div className="grid grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
               onClick={onViewOnly}
-              className="py-3 px-3 rounded-2xl border-2 border-slate-200 hover:bg-slate-50 text-slate-800 font-extrabold text-xs transition"
+              className="py-2.5 px-3 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#111827] font-semibold text-[13px]"
             >
               View Orders
             </button>
             <button
               type="button"
               onClick={() => onAccept(order.id)}
-              className="py-3 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/25 transition"
+              className="py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-semibold text-[13px] inline-flex items-center justify-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>Accept Order</span>

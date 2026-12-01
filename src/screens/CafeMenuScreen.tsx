@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, Coffee, MapPin, Phone, Star } from 'lucide-react';
+import { Clock, MapPin, Phone, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
 
@@ -33,10 +33,67 @@ export const CafeMenuScreen: React.FC = () => {
     });
   }, [availableProducts, selectedMenuCat, searchQuery]);
 
+  const displayCafeName =
+    activeCafeStore.name.en === 'Asho Town Cafe'
+      ? lang === 'hi'
+        ? 'चाहाचिलम कैफ़े'
+        : 'ChahaChillum Cafe'
+      : activeCafeStore.name[lang];
+
   return (
     <div className="pb-28">
-      {/* Sticky Cafe Category Pills */}
-      <div className="sticky top-[106px] z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3.5 py-2.5">
+      {/* Restaurant Summary Header */}
+      <div className="px-4 pt-3.5">
+        <div className="card-surface rounded-2xl p-4 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="font-heading text-[18px] font-extrabold text-[#111827] truncate">
+                  {displayCafeName}
+                </h1>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                    activeCafeStore.isOpen
+                      ? 'bg-[#F0FDF4] text-[#15803D] border border-green-200'
+                      : 'bg-[#FEF2F2] text-[#991B1B] border border-red-200'
+                  }`}
+                >
+                  {activeCafeStore.isOpen ? 'OPEN' : 'CLOSED'}
+                </span>
+              </div>
+              <p className="text-[12px] text-[#6B7280] flex items-center gap-1 mt-1 truncate">
+                <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                <span className="truncate">{activeCafeStore.address[lang]}</span>
+              </p>
+            </div>
+
+            <a
+              href={`tel:${activeCafeStore.phone}`}
+              aria-label="Call Cafe"
+              className="w-9 h-9 rounded-full bg-[#F5F7FA] border border-[#E8ECF0] hover:border-[#15803D] text-[#111827] hover:text-[#15803D] flex items-center justify-center shrink-0 transition"
+            >
+              <Phone className="w-4 h-4" />
+            </a>
+          </div>
+
+          <div className="pt-2.5 border-t border-[#E8ECF0] flex items-center gap-2.5 text-[12px]">
+            <span className="inline-flex items-center gap-1 bg-[#15803D] text-white font-bold px-2 py-0.5 rounded-md text-[11px] tabular-nums">
+              {activeCafeStore.rating.toFixed(1)}
+              <Star className="w-3 h-3 fill-white text-white" />
+            </span>
+            <span className="font-medium text-[#111827] inline-flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
+              {currentVillage.etaRange}
+            </span>
+            <span className="ml-auto text-[11px] font-medium text-[#6B7280] tabular-nums">
+              {filteredProducts.length} {lang === 'hi' ? 'आइटम' : 'items'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Sticky Category Filter Bar */}
+      <div className="sticky top-[106px] z-20 bg-[#F5F7FA]/95 backdrop-blur-xs px-4 py-3">
         <div className="flex gap-2 overflow-x-auto no-scrollbar">
           {menuCategories.map((cat) => {
             const active = selectedMenuCat === cat;
@@ -45,94 +102,45 @@ export const CafeMenuScreen: React.FC = () => {
                 key={cat}
                 type="button"
                 onClick={() => setSelectedMenuCat(cat)}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-[12px] font-semibold border transition ${
                   active
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E8ECF0] hover:text-[#111827]'
                 }`}
               >
-                {cat === 'All' ? (lang === 'hi' ? 'सभी आइटम' : 'All Menu') : cat}
+                {cat === 'All' ? (lang === 'hi' ? 'सभी मेन्यू' : 'All Menu') : cat}
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="px-3.5 pt-3 space-y-3.5">
-        {/* Cafe Store Info Card */}
-        <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 p-3.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-900 uppercase">
-                  <Coffee className="w-3 h-3" />
-                  ASHO CAFE
-                </span>
-                <span
-                  className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
-                    activeCafeStore.isOpen
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-rose-600 text-white'
-                  }`}
-                >
-                  {activeCafeStore.isOpen ? 'OPEN' : 'CLOSED'}
-                </span>
-              </div>
-              <h1 className="text-sm font-extrabold text-slate-900 mt-0.5 truncate">
-                {activeCafeStore.name[lang]}
-              </h1>
-              <p className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5 truncate">
-                <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
-                <span className="truncate">{activeCafeStore.address[lang]}</span>
-              </p>
-            </div>
-
-            <a
-              href={`tel:${activeCafeStore.phone}`}
-              className="shrink-0 w-9 h-9 rounded-xl bg-white border border-amber-200 text-emerald-700 flex items-center justify-center hover:bg-emerald-600 hover:text-white transition shadow-xs"
-              title="Call Cafe"
-            >
-              <Phone className="w-4 h-4" />
-            </a>
-          </div>
-
-          <div className="mt-2.5 pt-2 border-t border-amber-200/70 flex items-center gap-2 text-[11px] font-bold">
-            <span className="inline-flex items-center gap-1 bg-white px-2 py-0.5 rounded-full text-emerald-800 border border-emerald-100">
-              <Clock className="w-3 h-3 text-emerald-600" />
-              {currentVillage.etaRange}
-            </span>
-            <span className="inline-flex items-center gap-1 bg-white px-2 py-0.5 rounded-full text-amber-700 border border-amber-100">
-              <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
-              {activeCafeStore.rating}
-            </span>
-            <span className="ml-auto text-[11px] text-slate-500">
-              {filteredProducts.length} {lang === 'hi' ? 'आइटम' : 'items'}
-            </span>
-          </div>
-        </div>
-
-        {/* Product Grid */}
+      {/* Horizontal Swiggy/Zomato Menu List */}
+      <div className="px-4">
         {filteredProducts.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">
             {filteredProducts.map((product) => (
               <ProductCard key={product.id} product={product} />
             ))}
           </div>
         ) : (
-          <div className="text-center py-12 px-4 bg-white rounded-3xl border border-slate-200">
-            <div className="text-4xl mb-2">☕</div>
-            <h3 className="text-sm font-extrabold text-slate-900">
-              {lang === 'hi' ? 'कोई आइटम नहीं मिला' : 'No cafe items found'}
+          <div className="card-surface rounded-2xl py-12 px-4 text-center">
+            <p className="text-3xl mb-2">☕</p>
+            <h3 className="font-heading text-[15px] font-bold text-[#111827]">
+              {lang === 'hi' ? 'कोई आइटम नहीं मिला' : 'No matching items found'}
             </h3>
+            <p className="text-[12px] text-[#6B7280] mt-1">
+              {lang === 'hi' ? 'कृपया कोई दूसरा शब्द खोजें।' : 'Try clearing search or picking another category.'}
+            </p>
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
                 setSelectedMenuCat('All');
               }}
-              className="mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
+              className="mt-4 px-4 py-2 rounded-xl bg-[#EA580C] text-white text-[12px] font-semibold"
             >
-              {lang === 'hi' ? 'सभी आइटम देखें' : 'Show All Menu Items'}
+              {lang === 'hi' ? 'पूरा मेन्यू देखें' : 'Reset Menu Filters'}
             </button>
           </div>
         )}

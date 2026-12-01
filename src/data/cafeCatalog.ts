@@ -14,7 +14,7 @@ export const DEFAULT_CAFE_STORES: Store[] = [
   {
     id: DEFAULT_CAFE_STORE_ID,
     category: 'cafe',
-    name: { en: 'Asho Town Cafe', hi: 'अशो टाउन कैफ़े' },
+    name: { en: 'ChahaChillum Cafe', hi: 'चाहाचिलम कैफ़े' },
     ownerName: 'Ramesh Pant',
     ownerEmail: 'cafe@asho.in',
     passcode: '1234',
@@ -23,7 +23,7 @@ export const DEFAULT_CAFE_STORES: Store[] = [
     whatsapp: '919000000301',
     rating: 4.8,
     reviewsCount: 124,
-    etaMins: '15–25 mins',
+    etaMins: '20 mins',
     distanceByVillage: {
       'awala-kot': '0.4 km',
       dohniya: '1.6 km',

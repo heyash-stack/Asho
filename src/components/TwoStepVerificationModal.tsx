@@ -358,39 +358,39 @@ export const TwoStepVerificationModal: React.FC = () => {
   const maskedPhone = phone.length === 10 ? `+91 ${phone.slice(0, 2)}••••${phone.slice(6)}` : phone;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full max-w-[440px] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        {/* Header */}
-        <div className="bg-slate-900 text-white px-5 py-4 relative shrink-0">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-[2px] p-0 sm:p-4">
+      <div className="w-full max-w-[440px] bg-white rounded-t-3xl sm:rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden max-h-[92vh] flex flex-col">
+        {/* Clean White Header */}
+        <div className="bg-white border-b border-[#E8ECF0] px-5 py-4 relative shrink-0">
           <button
             type="button"
             onClick={closeTwoStepChallenge}
             aria-label="Close 2-step verification"
-            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition"
+            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#F5F7FA] hover:bg-slate-200 text-[#111827] flex items-center justify-center transition"
           >
             <X className="w-4 h-4" />
           </button>
 
-          <div className="inline-flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide mb-1.5">
+          <div className="inline-flex items-center gap-1.5 text-[#15803D] text-[11px] font-semibold tracking-wide mb-1">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>
               {isSupabaseConfigured
                 ? lang === 'hi'
-                  ? 'SUPABASE AUTH • 2-स्टेप सुरक्षा'
-                  : 'SUPABASE AUTH • 2-STEP SECURITY'
+                  ? '2-स्टेप वेरिफिकेशन'
+                  : '2-Step Verification'
                 : lang === 'hi'
-                ? '2-स्टेप वेरिफिकेशन (लोकल डेमो)'
-                : '2-STEP VERIFICATION (DEMO MODE)'}
+                ? '2-स्टेप वेरिफिकेशन (डेमो)'
+                : '2-Step Verification (Local Demo)'}
             </span>
           </div>
 
-          <h2 className="text-base font-extrabold pr-8">
+          <h2 className="font-heading text-[17px] font-bold text-[#111827] pr-8">
             {PURPOSE_LABELS[activeChallenge.purpose][lang]}
           </h2>
 
-          {/* Auth Method Switcher (only during input step) */}
+          {/* Auth Method Switcher */}
           {step === 'input' && (
-            <div className="grid grid-cols-2 gap-2 mt-3">
+            <div className="grid grid-cols-2 gap-2 mt-3 p-1 rounded-xl bg-[#F5F7FA] border border-[#E8ECF0]">
               <button
                 type="button"
                 onClick={() => {
@@ -398,10 +398,10 @@ export const TwoStepVerificationModal: React.FC = () => {
                   setError('');
                   setInfoMsg('');
                 }}
-                className={`py-2 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
+                className={`py-2 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition ${
                   authMethod === 'phone'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-white/10 text-white hover:bg-white/15'
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
                 }`}
               >
                 <Smartphone className="w-3.5 h-3.5" />
@@ -414,10 +414,10 @@ export const TwoStepVerificationModal: React.FC = () => {
                   setError('');
                   setInfoMsg('');
                 }}
-                className={`py-2 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition ${
+                className={`py-2 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition ${
                   authMethod === 'email'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-white/10 text-white hover:bg-white/15'
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#6B7280] hover:text-[#111827]'
                 }`}
               >
                 <Mail className="w-3.5 h-3.5" />
