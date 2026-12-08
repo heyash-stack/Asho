@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
+import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 
 const STATUS_PILL: Record<OrderStatus, { label: { en: string; hi: string }; cls: string }> = {
   pending: { label: { en: 'Order Placed', hi: 'प्राप्त' }, cls: 'bg-[#FFF7ED] text-[#C2410C]' },
@@ -39,6 +40,7 @@ export const AccountScreen: React.FC = () => {
     rateDeliveryBoy,
     authUser,
     isAuthLoading,
+    userProfile,
     signOutAuth,
     security,
     toggleTwoStepEnabled,
@@ -72,17 +74,24 @@ export const AccountScreen: React.FC = () => {
       <section className="card-surface rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="font-heading text-[18px] font-bold text-[#111827]">
-              {lang === 'hi' ? 'मेरे ऑर्डर व अकाउंट' : 'Orders & Account'}
-            </h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="font-heading text-[18px] font-bold text-[#111827]">
+                {lang === 'hi' ? 'मेरे ऑर्डर व अकाउंट' : 'Orders & Account'}
+              </h1>
+              {authUser && userProfile?.role && (
+                <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#15803D] border border-green-200">
+                  {userProfile.role.replace('_', ' ')}
+                </span>
+              )}
+            </div>
             <p className="text-[12px] text-[#6B7280] truncate mt-0.5">
               {isAuthLoading
                 ? 'Checking session...'
                 : authUser
-                ? authUser.email || authUser.phone
-                : security.verifiedPhone
-                ? `Verified: +91 ${security.verifiedPhone}`
-                : 'Sign in with Phone OTP or Email'}
+                  ? authUser.email || authUser.phone
+                  : security.verifiedPhone
+                    ? `Verified: +91 ${security.verifiedPhone}`
+                    : 'Sign in with Phone OTP or Email'}
             </p>
           </div>
           <button
@@ -195,9 +204,8 @@ export const AccountScreen: React.FC = () => {
                             className="p-0.5"
                           >
                             <Star
-                              className={`w-6 h-6 ${
-                                s <= stars ? 'fill-[#EA580C] text-[#EA580C]' : 'text-slate-300'
-                              }`}
+                              className={`w-6 h-6 ${s <= stars ? 'fill-[#EA580C] text-[#EA580C]' : 'text-slate-300'
+                                }`}
                             />
                           </button>
                         ))}
@@ -214,7 +222,13 @@ export const AccountScreen: React.FC = () => {
                         />
                         <button
                           type="button"
-                          onClick={() => void rateDeliveryBoy(order.id, stars, fb)}
+                          onClick={() =>
+                            void rateDeliveryBoy(
+                              order.id,
+                              sanitizeRating(stars),
+                              sanitizeText(fb, 240)
+                            )
+                          }
                           className="px-3 py-1.5 rounded-lg bg-[#15803D] text-white text-[12px] font-semibold shrink-0"
                         >
                           Submit
@@ -256,14 +270,12 @@ export const AccountScreen: React.FC = () => {
             role="switch"
             aria-checked={security.twoStepEnabled}
             onClick={toggleTwoStepEnabled}
-            className={`w-10 h-6 rounded-full transition relative shrink-0 ${
-              security.twoStepEnabled ? 'bg-[#15803D]' : 'bg-slate-200'
-            }`}
+            className={`w-10 h-6 rounded-full transition relative shrink-0 ${security.twoStepEnabled ? 'bg-[#15803D]' : 'bg-slate-200'
+              }`}
           >
             <span
-              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                security.twoStepEnabled ? 'translate-x-5' : 'translate-x-1'
-              }`}
+              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${security.twoStepEnabled ? 'translate-x-5' : 'translate-x-1'
+                }`}
             />
           </button>
         </div>
@@ -279,14 +291,12 @@ export const AccountScreen: React.FC = () => {
             aria-checked={security.requireOtpEveryOrder}
             disabled={!security.twoStepEnabled}
             onClick={toggleRequireOtpEveryOrder}
-            className={`w-10 h-6 rounded-full transition relative shrink-0 disabled:opacity-40 ${
-              security.requireOtpEveryOrder ? 'bg-[#15803D]' : 'bg-slate-200'
-            }`}
+            className={`w-10 h-6 rounded-full transition relative shrink-0 disabled:opacity-40 ${security.requireOtpEveryOrder ? 'bg-[#15803D]' : 'bg-slate-200'
+              }`}
           >
             <span
-              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                security.requireOtpEveryOrder ? 'translate-x-5' : 'translate-x-1'
-              }`}
+              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${security.requireOtpEveryOrder ? 'translate-x-5' : 'translate-x-1'
+                }`}
             />
           </button>
         </div>

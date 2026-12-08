@@ -25,6 +25,12 @@ import {
   DEFAULT_UPI_PAYEE,
   isMobileDevice,
 } from '../utils/upi';
+import {
+  isValidIndianPhone,
+  sanitizePhone,
+  sanitizeText,
+  sanitizeUpiRef,
+} from '../utils/sanitize';
 
 export const CartCheckoutScreen: React.FC = () => {
   const {
@@ -159,20 +165,29 @@ export const CartCheckoutScreen: React.FC = () => {
   }
 
   const finalizeOrder = async (dispatchViaWhatsApp: boolean) => {
-    const placed: Order = await placeCartOrder({
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      villageId: selectedVillageId,
-      landmark: landmark.trim(),
-      paymentMode,
-      paymentStatus: resolvedPaymentStatus,
-      upiRef: paymentMode === 'upi' ? upiRef.trim() || undefined : undefined,
-    });
+    try {
+      const placed: Order = await placeCartOrder({
+        customerName: sanitizeText(customerName, 80),
+        customerPhone: sanitizePhone(customerPhone),
+        villageId: selectedVillageId,
+        landmark: sanitizeText(landmark, 160),
+        paymentMode,
+        paymentStatus: resolvedPaymentStatus,
+        upiRef: paymentMode === 'upi' ? sanitizeUpiRef(upiRef) || undefined : undefined,
+      });
 
-    if (dispatchViaWhatsApp) {
-      const summary = formatWhatsAppOrderSummary(placed, lang);
-      const waPhone = activeCafeStore.whatsapp || DEFAULT_DISPATCH_WHATSAPP;
-      window.open(buildWhatsAppUrl(waPhone, summary), '_blank', 'noopener,noreferrer');
+      if (dispatchViaWhatsApp) {
+        const summary = formatWhatsAppOrderSummary(placed, lang);
+        const waPhone = activeCafeStore.whatsapp || DEFAULT_DISPATCH_WHATSAPP;
+        window.open(buildWhatsAppUrl(waPhone, summary), '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to place order. Please check your details.';
+      setError(msg);
+      if (msg.toLowerCase().includes('cod')) {
+        setPaymentMode('upi');
+      }
     }
   };
 
@@ -186,11 +201,15 @@ export const CartCheckoutScreen: React.FC = () => {
       );
       return;
     }
-    if (!customerName.trim()) {
+    const cleanName = sanitizeText(customerName, 80);
+    const cleanPhone = sanitizePhone(customerPhone);
+    const cleanLandmark = sanitizeText(landmark, 160);
+
+    if (!cleanName) {
       setError(lang === 'hi' ? 'कृपया अपना नाम लिखें।' : 'Please enter your name.');
       return;
     }
-    if (!/^\d{10}$/.test(customerPhone.trim())) {
+    if (!isValidIndianPhone(cleanPhone)) {
       setError(
         lang === 'hi'
           ? 'कृपया सही 10 अंकों का मोबाइल नंबर डालें।'
@@ -198,7 +217,7 @@ export const CartCheckoutScreen: React.FC = () => {
       );
       return;
     }
-    if (!landmark.trim()) {
+    if (!cleanLandmark) {
       setError(
         lang === 'hi'
           ? 'कृपया मकान / गली या नज़दीकी पहचान लिखें।'
@@ -207,7 +226,7 @@ export const CartCheckoutScreen: React.FC = () => {
       return;
     }
 
-    const latestProfile = await checkCustomerDefaulter(customerPhone.trim());
+    const latestProfile = await checkCustomerDefaulter(cleanPhone);
     if (latestProfile?.isDefaulter) {
       setDefaulterProfile(latestProfile);
       if (paymentMode === 'cod') {
@@ -218,9 +237,9 @@ export const CartCheckoutScreen: React.FC = () => {
     }
 
     setError('');
-    if (needsOtpForOrder(customerPhone.trim())) {
+    if (needsOtpForOrder(cleanPhone)) {
       requestTwoStepVerification({
-        phone: customerPhone.trim(),
+        phone: cleanPhone,
         purpose: 'order',
         onSuccess: () => {
           void finalizeOrder(dispatchViaWhatsApp);

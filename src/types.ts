@@ -1,5 +1,16 @@
 export type Language = 'en' | 'hi';
 
+export type UserRole = 'customer' | 'shop_owner' | 'delivery_partner' | 'admin';
+
+export interface UserProfile {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  role: UserRole;
+  storeId?: string | null;
+  deliveryPartnerId?: string | null;
+}
+
 export type CategoryId = 'kirana' | 'medicines' | 'food' | 'fashion';
 
 export type CafeMenuCategory = 'Beverages' | 'Snacks' | 'Fast Food' | 'Cold Drinks' | 'Combos';
@@ -46,7 +57,6 @@ export interface Store {
   name: BilingualText;
   ownerName: string;
   ownerEmail?: string;
-  passcode?: string;
   address: BilingualText;
   phone: string;
   whatsapp: string;
@@ -80,7 +90,6 @@ export interface DeliveryPartner {
   id: string;
   name: string;
   phone: string;
-  passcode: string;
   avgRating: number;
   totalRatings: number;
   isActive: boolean;

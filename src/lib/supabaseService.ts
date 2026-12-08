@@ -6,12 +6,23 @@ import {
   DeliveryPartner,
   Order,
   OrderStatus,
+  PaymentMode,
   PaymentStatus,
   Product,
   Store,
+  UserProfile,
+  UserRole,
   Village,
 } from '../types';
 import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
+import {
+  sanitizePhone,
+  sanitizeRating,
+  sanitizeSafeImageUrl,
+  sanitizeText,
+  sanitizeUpiRef,
+  validateMenuImageFile,
+} from '../utils/sanitize';
 
 interface DbStoreRow {
   id: string;
@@ -20,7 +31,6 @@ interface DbStoreRow {
   name_hi: string;
   owner_name: string;
   owner_email?: string | null;
-  passcode?: string | null;
   address_en: string;
   address_hi: string;
   phone: string;
@@ -81,7 +91,6 @@ interface DbDeliveryPartnerRow {
   id: string;
   name: string;
   phone: string;
-  passcode: string;
   avg_rating: number | string;
   total_ratings: number;
   is_active: boolean;
@@ -166,13 +175,12 @@ function mapStoreRow(row: DbStoreRow): Store {
     name: { en: row.name_en, hi: row.name_hi },
     ownerName: row.owner_name,
     ownerEmail: row.owner_email ?? undefined,
-    passcode: row.passcode ?? undefined,
     address: { en: row.address_en, hi: row.address_hi },
     phone: row.phone,
     whatsapp: row.whatsapp,
     rating: Number(row.rating ?? 4.8),
     reviewsCount: row.reviews_count ?? 0,
-    etaMins: row.eta_mins ?? '15–25 mins',
+    etaMins: row.eta_mins ?? '20 mins',
     distanceByVillage: row.distance_by_village ?? {},
     isOpen: row.is_open !== false,
     verified: row.verified !== false,
@@ -207,8 +215,8 @@ function mapProductRow(row: DbProductRow): Product {
     price: row.price,
     mrp: row.mrp,
     emoji: row.emoji || '☕',
-    imageUrl: row.image_url || undefined,
-    bgTint: row.bg_tint || 'bg-amber-50',
+    imageUrl: sanitizeSafeImageUrl(row.image_url),
+    bgTint: row.bg_tint || 'bg-[#FDF6EE]',
     ...(row.tag_en && row.tag_hi ? { tag: { en: row.tag_en, hi: row.tag_hi } } : {}),
     isBestseller: Boolean(row.is_bestseller),
     inStock: row.in_stock !== false,
@@ -221,7 +229,6 @@ function mapDeliveryPartnerRow(row: DbDeliveryPartnerRow): DeliveryPartner {
     id: row.id,
     name: row.name,
     phone: row.phone,
-    passcode: row.passcode,
     avgRating: Number(row.avg_rating ?? 5.0),
     totalRatings: row.total_ratings ?? 0,
     isActive: row.is_active !== false,
@@ -268,8 +275,8 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     createdAtIso: row.created_at,
     storeId,
     storeName: matchedStore?.name ?? {
-      en: row.order_items?.[0]?.store_name_en || 'Asho Town Cafe',
-      hi: row.order_items?.[0]?.store_name_hi || 'अशो टाउन कैफ़े',
+      en: row.order_items?.[0]?.store_name_en || 'ChahaChillum Cafe',
+      hi: row.order_items?.[0]?.store_name_hi || 'चाहाचिलम कैफ़े',
     },
     storePhone: matchedStore?.phone || row.order_items?.[0]?.store_phone || '9000000301',
     deliveryPartnerId: row.delivery_partner_id ?? null,
@@ -298,7 +305,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     subtotal: row.subtotal,
     deliveryFee: row.delivery_fee,
     total: row.total,
-    etaRange: row.eta_range || '20–30 mins',
+    etaRange: row.eta_range || '20–25 mins',
     rider:
       row.rider && row.rider.name
         ? {
@@ -309,6 +316,36 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
         : null,
     deliveryBoyRating: row.delivery_boy_rating ?? null,
     deliveryBoyFeedback: row.delivery_boy_feedback ?? null,
+  };
+}
+
+/**
+ * Fetches the authenticated user's authoritative database role from `public.user_profiles`.
+ * Never trusts client-side state or JWT metadata alone.
+ */
+export async function fetchMyUserProfile(userId: string): Promise<UserProfile | null> {
+  if (!supabase || !userId) return null;
+
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('id, email, phone, role, store_id, delivery_partner_id')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !data) {
+    return {
+      id: userId,
+      role: 'customer',
+    };
+  }
+
+  return {
+    id: data.id as string,
+    email: (data.email as string | null) ?? null,
+    phone: (data.phone as string | null) ?? null,
+    role: ((data.role as UserRole) || 'customer'),
+    storeId: (data.store_id as string | null) ?? null,
+    deliveryPartnerId: (data.delivery_partner_id as string | null) ?? null,
   };
 }
 
@@ -324,7 +361,8 @@ export interface CafeMvpBootstrap {
 }
 
 /**
- * Loads all Cafe-first MVP data from Supabase in parallel.
+ * Loads role-scoped Cafe MVP data from Supabase (enforced by strict RLS).
+ * Explicitly omits any secret/passcode columns from SELECT projections.
  */
 export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   if (!supabase) return null;
@@ -335,9 +373,17 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .select('*')
       .eq('is_active', true)
       .order('sort_order', { ascending: true }),
-    supabase.from('stores').select('*').order('created_at', { ascending: true }),
+    supabase
+      .from('stores')
+      .select(
+        'id, category, name_en, name_hi, owner_name, owner_email, address_en, address_hi, phone, whatsapp, rating, reviews_count, eta_mins, distance_by_village, is_open, verified, badge_en, badge_hi'
+      )
+      .order('created_at', { ascending: true }),
     supabase.from('products').select('*').order('created_at', { ascending: true }),
-    supabase.from('delivery_partners').select('*').order('created_at', { ascending: true }),
+    supabase
+      .from('delivery_partners')
+      .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
+      .order('created_at', { ascending: true }),
     supabase.from('customers').select('*').order('updated_at', { ascending: false }),
     supabase
       .from('customer_ratings')
@@ -366,7 +412,6 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       ? (locRes.data as DbLocationRow[])
       : null;
 
-  // Prefer cafe products (those with store_id set or cafe-* ids / cafe categories)
   const dbProductsRaw =
     !prodRes.error && prodRes.data && prodRes.data.length > 0
       ? (prodRes.data as DbProductRow[])
@@ -435,22 +480,27 @@ export async function fetchOrderByIdFromSupabase(
 }
 
 /**
- * Uploads a Cafe menu photo directly to Supabase Storage bucket `menu-images`.
+ * Validates file type (jpg/png/webp) and size (<= 2 MB) then uploads to `menu-images`.
+ * Server-side Storage RLS enforces that ONLY authenticated cafe owners / admins can upload.
  */
 export async function uploadMenuImage(
   file: File,
   storeId: string
 ): Promise<{ publicUrl: string | null; errorMessage?: string }> {
+  const check = validateMenuImageFile(file);
+  if (!check.valid) {
+    return { publicUrl: null, errorMessage: check.error };
+  }
   if (!supabase) {
     return { publicUrl: null, errorMessage: 'Supabase not configured' };
   }
 
   const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const safeExt = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext) ? ext : 'jpg';
+  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
   const storagePath = `${storeId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
 
   const { error } = await supabase.storage.from('menu-images').upload(storagePath, file, {
-    contentType: file.type || 'image/jpeg',
+    contentType: file.type,
     cacheControl: '3600',
     upsert: false,
   });
@@ -460,101 +510,103 @@ export async function uploadMenuImage(
   }
 
   const { data } = supabase.storage.from('menu-images').getPublicUrl(storagePath);
-  return { publicUrl: data.publicUrl };
+  return { publicUrl: sanitizeSafeImageUrl(data.publicUrl) ?? null };
 }
 
 /**
- * Checks the `customers` table in Supabase to see if a phone number is flagged as a defaulter.
+ * Checks COD eligibility safely via `check_cod_eligibility` RPC (never exposes other customers).
  */
 export async function checkCustomerDefaulterInSupabase(
   phone: string
 ): Promise<CustomerProfile | null> {
-  const clean = phone.replace(/\D/g, '').slice(-10);
+  const clean = sanitizePhone(phone);
   if (!supabase || clean.length !== 10) return null;
 
-  const { data, error } = await supabase
-    .from('customers')
-    .select('*')
-    .eq('phone', clean)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('check_cod_eligibility', { p_phone: clean });
+  if (!error && data) {
+    const res = data as { is_defaulter?: boolean; reason?: string | null };
+    return {
+      phone: clean,
+      name: 'Customer',
+      avgRating: res.is_defaulter ? 1.5 : 5.0,
+      totalRatings: 0,
+      isDefaulter: Boolean(res.is_defaulter),
+      defaulterReason: res.reason ?? null,
+    };
+  }
 
-  if (error || !data) return null;
-  return mapCustomerRow(data as DbCustomerRow);
+  return null;
 }
 
-export async function upsertCustomerInSupabase(
-  phone: string,
-  name: string
-): Promise<void> {
-  if (!supabase) return;
-  const clean = phone.replace(/\D/g, '').slice(-10);
-  if (clean.length !== 10) return;
-
-  await supabase
-    .from('customers')
-    .upsert({ phone: clean, name, updated_at: new Date().toISOString() }, { onConflict: 'phone' });
+export interface VerifiedOrderRpcResult {
+  savedToSupabase: boolean;
+  serverOrder?: {
+    id: string;
+    subtotal: number;
+    deliveryFee: number;
+    total: number;
+    paymentStatus: PaymentStatus;
+    status: OrderStatus;
+  };
+  errorMessage?: string;
 }
 
-export async function saveOrderToSupabase(
-  order: Order
-): Promise<{ savedToSupabase: boolean; errorMessage?: string }> {
+/**
+ * Calls server-side PostgreSQL RPC `create_verified_order` so prices, delivery fees,
+ * defaulter COD blocks, and totals are ALWAYS computed strictly from database records.
+ * Frontend prices/totals are NEVER sent or trusted.
+ */
+export async function createVerifiedOrderInSupabase(params: {
+  locationId: string;
+  storeId: string;
+  customerName: string;
+  customerPhone: string;
+  landmark: string;
+  paymentMode: PaymentMode;
+  upiRef?: string;
+  items: { productId: string; quantity: number }[];
+}): Promise<VerifiedOrderRpcResult> {
   if (!supabase) return { savedToSupabase: false };
 
-  await upsertCustomerInSupabase(order.customerPhone, order.customerName);
+  const { data, error } = await supabase.rpc('create_verified_order', {
+    p_location_id: params.locationId,
+    p_store_id: params.storeId,
+    p_customer_name: sanitizeText(params.customerName, 80),
+    p_customer_phone: sanitizePhone(params.customerPhone),
+    p_landmark: sanitizeText(params.landmark, 160),
+    p_payment_mode: params.paymentMode,
+    p_upi_ref: params.upiRef ? sanitizeUpiRef(params.upiRef) : null,
+    p_items: params.items.map((it) => ({
+      product_id: it.productId,
+      quantity: Math.min(50, Math.max(1, Math.round(it.quantity))),
+    })),
+  });
 
-  const orderRow = {
-    id: order.id,
-    order_type: 'cart',
-    location_id: order.villageId,
-    store_id: order.storeId,
-    delivery_partner_id: order.deliveryPartnerId ?? null,
-    village_name_en: order.villageName.en,
-    village_name_hi: order.villageName.hi,
-    customer_name: order.customerName,
-    customer_phone: order.customerPhone,
-    landmark: order.landmark,
-    payment_mode: order.paymentMode,
-    payment_status: order.paymentStatus,
-    upi_ref: order.upiRef ?? null,
-    status: order.status,
-    stage: order.status,
-    stage_timestamps: order.stageTimestamps,
-    subtotal: order.subtotal,
-    delivery_fee: order.deliveryFee,
-    total: order.total,
-    eta_range: order.etaRange,
-    rider: order.rider ?? {},
+  if (error) {
+    console.warn('create_verified_order RPC failed:', error.message);
+    return { savedToSupabase: false, errorMessage: error.message };
+  }
+
+  const parsed = data as {
+    id: string;
+    subtotal: number;
+    delivery_fee: number;
+    total: number;
+    payment_status: PaymentStatus;
+    status: OrderStatus;
   };
 
-  const { error: orderError } = await supabase.from('orders').insert(orderRow);
-  if (orderError) {
-    console.warn('Supabase order insert failed:', orderError.message);
-    return { savedToSupabase: false, errorMessage: orderError.message };
-  }
-
-  if (order.items.length > 0) {
-    const itemRows = order.items.map((item) => ({
-      order_id: order.id,
-      product_id: item.productId,
-      store_id: item.storeId,
-      product_name_en: item.name.en,
-      product_name_hi: item.name.hi,
-      unit_en: item.unit.en,
-      unit_hi: item.unit.hi,
-      category: item.category,
-      store_name_en: item.storeName.en,
-      store_name_hi: item.storeName.hi,
-      store_phone: item.storePhone,
-      unit_price: item.price,
-      quantity: item.quantity,
-    }));
-    const { error: itemsError } = await supabase.from('order_items').insert(itemRows);
-    if (itemsError) {
-      console.warn('Supabase order_items insert failed:', itemsError.message);
-    }
-  }
-
-  return { savedToSupabase: true };
+  return {
+    savedToSupabase: true,
+    serverOrder: {
+      id: parsed.id,
+      subtotal: parsed.subtotal,
+      deliveryFee: parsed.delivery_fee,
+      total: parsed.total,
+      paymentStatus: parsed.payment_status,
+      status: normalizeOrderStatus(parsed.status),
+    },
+  };
 }
 
 export async function updateOrderInSupabase(
@@ -568,8 +620,6 @@ export async function updateOrderInSupabase(
     rider?: { id?: string; name: string; phone: string } | Record<string, never>;
     payment_status?: PaymentStatus;
     upi_ref?: string | null;
-    delivery_boy_rating?: number;
-    delivery_boy_feedback?: string | null;
   }
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
@@ -586,144 +636,61 @@ export async function updateOrderInSupabase(
 }
 
 /**
- * Customer rates the Delivery Partner (1-5 stars + optional feedback) after order is delivered.
- * Updates `orders` and recalculates `delivery_partners.avg_rating` and `total_ratings`.
+ * Customer rates the Delivery Partner via server-verified `rate_delivery_partner` RPC.
  */
 export async function submitDeliveryBoyRatingInSupabase(params: {
   orderId: string;
-  deliveryPartnerId?: string | null;
   rating: number;
   feedback?: string;
-}): Promise<{ ok: boolean; avgRating?: number; totalRatings?: number }> {
+}): Promise<{ ok: boolean; avgRating?: number; totalRatings?: number; errorMessage?: string }> {
   if (!supabase) return { ok: false };
 
-  const { error: orderErr } = await supabase
-    .from('orders')
-    .update({
-      delivery_boy_rating: params.rating,
-      delivery_boy_feedback: params.feedback?.trim() || null,
-    })
-    .eq('id', params.orderId);
+  const { data, error } = await supabase.rpc('rate_delivery_partner', {
+    p_order_id: params.orderId,
+    p_rating: sanitizeRating(params.rating),
+    p_feedback: params.feedback ? sanitizeText(params.feedback, 240) : null,
+  });
 
-  if (orderErr) return { ok: false };
-
-  if (params.deliveryPartnerId) {
-    const { data: ratedOrders } = await supabase
-      .from('orders')
-      .select('delivery_boy_rating')
-      .eq('delivery_partner_id', params.deliveryPartnerId)
-      .not('delivery_boy_rating', 'is', null);
-
-    const ratings = (ratedOrders ?? [])
-      .map((r) => Number((r as { delivery_boy_rating: number }).delivery_boy_rating))
-      .filter((n) => n >= 1 && n <= 5);
-
-    const totalRatings = ratings.length;
-    const avgRating =
-      totalRatings > 0
-        ? Number((ratings.reduce((a, b) => a + b, 0) / totalRatings).toFixed(2))
-        : 5.0;
-
-    await supabase
-      .from('delivery_partners')
-      .update({ avg_rating: avgRating, total_ratings: totalRatings })
-      .eq('id', params.deliveryPartnerId);
-
-    return { ok: true, avgRating, totalRatings };
+  if (error) {
+    return { ok: false, errorMessage: error.message };
   }
 
-  return { ok: true };
+  const res = data as { avg_rating?: number; total_ratings?: number } | null;
+  return {
+    ok: true,
+    avgRating: res?.avg_rating,
+    totalRatings: res?.total_ratings,
+  };
 }
 
 /**
- * Delivery Boy submits mandatory Customer Rating + Reason on Delivered or Cancelled/Refused.
- * Auto-Defaulter Rule: if rating <= 2 OR recalculated avg_rating < 2.5 -> is_defaulter = true.
+ * Delivery Partner submits mandatory Customer Rating + Reason via server-verified RPC
+ * which enforces the Auto-Defaulter rule atomically on PostgreSQL.
  */
 export async function submitCustomerRatingInSupabase(params: {
   orderId: string;
-  customerPhone: string;
-  customerName: string;
-  deliveryPartnerId: string;
   rating: number;
   reason: string;
   nextStatus: 'delivered' | 'cancelled';
-  stageTimestamps: Partial<Record<OrderStatus, string>>;
-}): Promise<{
-  ok: boolean;
-  customer?: CustomerProfile;
-  ratingEntry?: CustomerRating;
-}> {
+}): Promise<{ ok: boolean; avgRating?: number; isDefaulter?: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
 
-  const cleanPhone = params.customerPhone.replace(/\D/g, '').slice(-10);
-
-  // 1. Update order status
-  await updateOrderInSupabase(params.orderId, {
-    status: params.nextStatus,
-    stage_timestamps: params.stageTimestamps,
+  const { data, error } = await supabase.rpc('submit_customer_rating_and_status', {
+    p_order_id: params.orderId,
+    p_rating: sanitizeRating(params.rating),
+    p_reason: sanitizeText(params.reason, 200),
+    p_next_status: params.nextStatus,
   });
 
-  // 2. Insert rating row
-  const { data: insertedRating } = await supabase
-    .from('customer_ratings')
-    .insert({
-      order_id: params.orderId,
-      customer_phone: cleanPhone,
-      delivery_partner_id: params.deliveryPartnerId,
-      rating: params.rating,
-      reason: params.reason.trim(),
-    })
-    .select('*')
-    .maybeSingle();
+  if (error) {
+    return { ok: false, errorMessage: error.message };
+  }
 
-  // 3. Recalculate customer average rating & check Auto-Defaulter rule
-  const { data: allRatings } = await supabase
-    .from('customer_ratings')
-    .select('rating')
-    .eq('customer_phone', cleanPhone);
-
-  const values = (allRatings ?? [])
-    .map((r) => Number((r as { rating: number }).rating))
-    .filter((n) => n >= 1 && n <= 5);
-
-  const totalRatings = values.length || 1;
-  const avgRating =
-    values.length > 0
-      ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2))
-      : params.rating;
-
-  const { data: existingCust } = await supabase
-    .from('customers')
-    .select('*')
-    .eq('phone', cleanPhone)
-    .maybeSingle();
-
-  const shouldFlagDefaulter =
-    params.rating <= 2 || avgRating < 2.5 || Boolean((existingCust as DbCustomerRow | null)?.is_defaulter);
-
-  const defaulterReason =
-    params.rating <= 2 || avgRating < 2.5
-      ? params.reason.trim()
-      : (existingCust as DbCustomerRow | null)?.defaulter_reason ?? null;
-
-  const customerRow = {
-    phone: cleanPhone,
-    name: params.customerName,
-    avg_rating: avgRating,
-    total_ratings: totalRatings,
-    is_defaulter: shouldFlagDefaulter,
-    defaulter_reason: defaulterReason,
-    updated_at: new Date().toISOString(),
-  };
-
-  await supabase.from('customers').upsert(customerRow, { onConflict: 'phone' });
-
+  const res = data as { avg_rating?: number; is_defaulter?: boolean } | null;
   return {
     ok: true,
-    customer: mapCustomerRow(customerRow),
-    ratingEntry: insertedRating
-      ? mapCustomerRatingRow(insertedRating as DbCustomerRatingRow)
-      : undefined,
+    avgRating: res?.avg_rating,
+    isDefaulter: res?.is_defaulter,
   };
 }
 
@@ -732,20 +699,20 @@ export async function setCustomerDefaulterInSupabase(
   name: string,
   isDefaulter: boolean,
   reason?: string | null
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
-  const clean = phone.replace(/\D/g, '').slice(-10);
+  const clean = sanitizePhone(phone);
   const { error } = await supabase.from('customers').upsert(
     {
       phone: clean,
-      name,
+      name: sanitizeText(name || 'Customer', 80),
       is_defaulter: isDefaulter,
-      defaulter_reason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
+      defaulter_reason: isDefaulter ? sanitizeText(reason || 'Flagged by Admin', 200) : null,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'phone' }
   );
-  return { ok: !error };
+  return { ok: !error, errorMessage: error?.message };
 }
 
 export async function upsertStoreInSupabase(
@@ -756,23 +723,20 @@ export async function upsertStoreInSupabase(
     {
       id: store.id,
       category: store.category || 'cafe',
-      name_en: store.name.en,
-      name_hi: store.name.hi,
-      owner_name: store.ownerName,
-      owner_email: store.ownerEmail ?? null,
-      passcode: store.passcode ?? null,
-      address_en: store.address.en,
-      address_hi: store.address.hi,
-      phone: store.phone,
-      whatsapp: store.whatsapp,
+      name_en: sanitizeText(store.name.en, 80),
+      name_hi: sanitizeText(store.name.hi, 80),
+      owner_name: sanitizeText(store.ownerName, 80),
+      owner_email: store.ownerEmail ? sanitizeText(store.ownerEmail, 120) : null,
+      address_en: sanitizeText(store.address.en, 160),
+      address_hi: sanitizeText(store.address.hi, 160),
+      phone: sanitizePhone(store.phone),
+      whatsapp: store.whatsapp.replace(/\D/g, '').slice(0, 15),
       rating: store.rating,
       reviews_count: store.reviewsCount,
-      eta_mins: store.etaMins,
+      eta_mins: sanitizeText(store.etaMins, 30),
       distance_by_village: store.distanceByVillage,
       is_open: store.isOpen,
       verified: store.verified,
-      badge_en: store.badge?.en ?? null,
-      badge_hi: store.badge?.hi ?? null,
     },
     { onConflict: 'id' }
   );
@@ -782,10 +746,10 @@ export async function upsertStoreInSupabase(
 export async function toggleStoreOpenInSupabase(
   storeId: string,
   isOpen: boolean
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const { error } = await supabase.from('stores').update({ is_open: isOpen }).eq('id', storeId);
-  return { ok: !error };
+  return { ok: !error, errorMessage: error?.message };
 }
 
 export async function upsertProductInSupabase(
@@ -796,21 +760,19 @@ export async function upsertProductInSupabase(
     {
       id: product.id,
       store_id: product.storeId || DEFAULT_CAFE_STORE_ID,
-      category: product.category,
-      name_en: product.name.en,
-      name_hi: product.name.hi,
-      unit_en: product.unit.en,
-      unit_hi: product.unit.hi,
-      price: product.price,
-      mrp: product.mrp,
-      emoji: product.emoji,
-      image_url: product.imageUrl ?? null,
+      category: sanitizeText(product.category, 40),
+      name_en: sanitizeText(product.name.en, 80),
+      name_hi: sanitizeText(product.name.hi, 80),
+      unit_en: sanitizeText(product.unit.en, 60),
+      unit_hi: sanitizeText(product.unit.hi, 60),
+      price: Math.max(1, Math.round(product.price)),
+      mrp: Math.max(1, Math.round(product.mrp)),
+      emoji: product.emoji.slice(0, 4),
+      image_url: sanitizeSafeImageUrl(product.imageUrl) ?? null,
       bg_tint: product.bgTint,
-      tag_en: product.tag?.en ?? null,
-      tag_hi: product.tag?.hi ?? null,
       is_bestseller: Boolean(product.isBestseller),
       in_stock: product.inStock !== false,
-      search_keywords: product.searchKeywords,
+      search_keywords: product.searchKeywords.map((k) => sanitizeText(k, 40)).filter(Boolean),
     },
     { onConflict: 'id' }
   );
@@ -820,19 +782,21 @@ export async function upsertProductInSupabase(
 export async function toggleProductStockInSupabase(
   productId: string,
   inStock: boolean
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const { error } = await supabase
     .from('products')
     .update({ in_stock: inStock })
     .eq('id', productId);
-  return { ok: !error };
+  return { ok: !error, errorMessage: error?.message };
 }
 
-export async function deleteProductInSupabase(productId: string): Promise<{ ok: boolean }> {
+export async function deleteProductInSupabase(
+  productId: string
+): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const { error } = await supabase.from('products').delete().eq('id', productId);
-  return { ok: !error };
+  return { ok: !error, errorMessage: error?.message };
 }
 
 export async function upsertDeliveryPartnerInSupabase(
@@ -842,9 +806,9 @@ export async function upsertDeliveryPartnerInSupabase(
 
   const payload = {
     ...(partner.id && !partner.id.startsWith('local-') ? { id: partner.id } : {}),
-    name: partner.name,
-    phone: partner.phone,
-    passcode: partner.passcode,
+    name: sanitizeText(partner.name, 80),
+    phone: sanitizePhone(partner.phone),
+    passcode: '***AUTH_MANAGED***', // Auth handled strictly by Supabase Auth + user_profiles RBAC
     avg_rating: partner.avgRating,
     total_ratings: partner.totalRatings,
     is_active: partner.isActive,
@@ -853,7 +817,7 @@ export async function upsertDeliveryPartnerInSupabase(
   const { data, error } = await supabase
     .from('delivery_partners')
     .upsert(payload, { onConflict: 'phone' })
-    .select('*')
+    .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
     .maybeSingle();
 
   if (error) return { ok: false, errorMessage: error.message };
@@ -865,8 +829,8 @@ export async function upsertDeliveryPartnerInSupabase(
 
 export async function deleteDeliveryPartnerInSupabase(
   partnerId: string
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const { error } = await supabase.from('delivery_partners').delete().eq('id', partnerId);
-  return { ok: !error };
+  return { ok: !error, errorMessage: error?.message };
 }

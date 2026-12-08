@@ -8,6 +8,7 @@ import { FloatingCartBar } from './components/FloatingCartBar';
 import { OrderTrackerModal } from './components/OrderTrackerModal';
 import { TwoStepVerificationModal } from './components/TwoStepVerificationModal';
 import { PwaInstallBanner } from './components/PwaInstallBanner';
+import { ProtectedRoute } from './components/ProtectedRoute';
 import { HomeScreen } from './screens/HomeScreen';
 import { CafeMenuScreen } from './screens/CafeMenuScreen';
 import { CartCheckoutScreen } from './screens/CartCheckoutScreen';
@@ -35,7 +36,6 @@ const AppShell: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] flex justify-center">
-      {/* Customer app: crisp mobile-first column; Operational panels: full responsive max-w-6xl */}
       <div
         className={`w-full min-h-screen bg-[#F5F7FA] relative flex flex-col ${
           isOpsPanel
@@ -55,9 +55,35 @@ const AppShell: React.FC = () => {
             <Route path="/cart" element={<CartCheckoutScreen />} />
             <Route path="/account" element={<AccountScreen />} />
             <Route path="/orders" element={<Navigate to="/account" replace />} />
-            <Route path="/shop" element={<ShopPanelScreen />} />
-            <Route path="/delivery" element={<DeliveryPanelScreen />} />
-            <Route path="/admin" element={<AdminScreen />} />
+
+            {/* Database-Verified RBAC Protected Routes */}
+            <Route
+              path="/shop"
+              element={
+                <ProtectedRoute allowedRoles={['shop_owner', 'admin']} panelTitle="Cafe Owner Panel">
+                  <ShopPanelScreen />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/delivery"
+              element={
+                <ProtectedRoute
+                  allowedRoles={['delivery_partner', 'admin']}
+                  panelTitle="Delivery Partner Panel"
+                >
+                  <DeliveryPanelScreen />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute allowedRoles={['admin']} panelTitle="Admin Console">
+                  <AdminScreen />
+                </ProtectedRoute>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
@@ -70,7 +96,6 @@ const AppShell: React.FC = () => {
         <OrderTrackerModal />
         <TwoStepVerificationModal />
 
-        {/* Clean Toast Notification */}
         {toast && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[420px] pointer-events-none">
             <div className="bg-[#111827] text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg text-center">

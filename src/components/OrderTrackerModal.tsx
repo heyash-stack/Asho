@@ -19,6 +19,7 @@ import { OrderStatus } from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
 import { buildUpiIntentUrl, DEFAULT_UPI_ID, DEFAULT_UPI_PAYEE } from '../utils/upi';
+import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 
 const TRACKER_STEPS: {
   id: Exclude<OrderStatus, 'cancelled'>;
@@ -97,7 +98,11 @@ export const OrderTrackerModal: React.FC = () => {
   const handleSubmitDeliveryRating = async () => {
     setIsSubmittingRating(true);
     try {
-      await rateDeliveryBoy(order.id, selectedStars, feedback);
+      await rateDeliveryBoy(
+        order.id,
+        sanitizeRating(selectedStars),
+        sanitizeText(feedback, 240)
+      );
       setFeedback('');
     } finally {
       setIsSubmittingRating(false);

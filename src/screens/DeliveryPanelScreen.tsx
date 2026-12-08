@@ -16,8 +16,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { Order } from '../types';
-
-const DELIVERY_SESSION_KEY = 'asho_delivery_partner_id_v1';
+import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -35,18 +34,11 @@ export const DeliveryPanelScreen: React.FC = () => {
     updateOrderStatus,
     submitDeliveryCustomerRating,
     refreshOrdersFromSupabase,
+    authUser,
+    userProfile,
+    signOutAuth,
   } = useApp();
 
-  const [loggedPartnerId, setLoggedPartnerId] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(DELIVERY_SESSION_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [phoneInput, setPhoneInput] = useState('9000009001');
-  const [passcodeInput, setPasscodeInput] = useState('');
-  const [loginError, setLoginError] = useState('');
   const [filterMode, setFilterMode] = useState<'assigned' | 'completed'>('assigned');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -59,50 +51,39 @@ export const DeliveryPanelScreen: React.FC = () => {
   const [ratingError, setRatingError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const partner = useMemo(
-    () => (loggedPartnerId ? deliveryPartners.find((p) => p.id === loggedPartnerId) ?? null : null),
-    [loggedPartnerId, deliveryPartners]
-  );
+  const isAdmin = userProfile?.role === 'admin';
+
+  // Authoritative delivery partner binding from `public.user_profiles.delivery_partner_id`
+  const partner = useMemo(() => {
+    if (userProfile?.deliveryPartnerId) {
+      return deliveryPartners.find((p) => p.id === userProfile.deliveryPartnerId) ?? null;
+    }
+    const cleanUserPhone = sanitizePhone(userProfile?.phone || authUser?.phone || '');
+    if (cleanUserPhone.length === 10) {
+      return deliveryPartners.find((p) => sanitizePhone(p.phone) === cleanUserPhone) ?? null;
+    }
+    return null;
+  }, [deliveryPartners, userProfile?.deliveryPartnerId, userProfile?.phone, authUser?.phone]);
 
   const myOrders = useMemo(() => {
-    if (!partner) return [];
     return orders.filter((o) => {
-      const isMine = o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone;
-      if (!isMine) return false;
+      if (partner) {
+        const isMine = o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone;
+        if (!isMine) return false;
+      } else if (isAdmin) {
+        if (!o.deliveryPartnerId && !o.rider?.name) return false;
+      } else {
+        return false;
+      }
       if (filterMode === 'assigned') {
         return o.status !== 'delivered' && o.status !== 'cancelled';
       }
       return o.status === 'delivered' || o.status === 'cancelled';
     });
-  }, [orders, partner, filterMode]);
-
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = phoneInput.replace(/\D/g, '').slice(-10);
-    const matched = deliveryPartners.find(
-      (p) => p.phone === clean && p.passcode === passcodeInput.trim() && p.isActive
-    );
-    if (!matched) {
-      setLoginError('Invalid phone number or passcode.');
-      return;
-    }
-    setLoginError('');
-    setLoggedPartnerId(matched.id);
-    try {
-      sessionStorage.setItem(DELIVERY_SESSION_KEY, matched.id);
-    } catch {
-      // ignore
-    }
-  };
+  }, [orders, partner, isAdmin, filterMode]);
 
   const handleLogout = () => {
-    setLoggedPartnerId(null);
-    setPasscodeInput('');
-    try {
-      sessionStorage.removeItem(DELIVERY_SESSION_KEY);
-    } catch {
-      // ignore
-    }
+    void signOutAuth();
   };
 
   const openMandatoryRatingModal = (order: Order, nextStatus: 'delivered' | 'cancelled') => {
@@ -114,8 +95,9 @@ export const DeliveryPanelScreen: React.FC = () => {
 
   const handleSubmitCustomerRating = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ratingModal || !partner) return;
-    if (!custReason.trim()) {
+    if (!ratingModal) return;
+    const cleanReason = sanitizeText(custReason, 200);
+    if (!cleanReason) {
       setRatingError('Please choose or enter a reason.');
       return;
     }
@@ -124,9 +106,9 @@ export const DeliveryPanelScreen: React.FC = () => {
     try {
       await submitDeliveryCustomerRating({
         orderId: ratingModal.order.id,
-        deliveryPartnerId: partner.id,
-        rating: custStars,
-        reason: custReason.trim(),
+        deliveryPartnerId: partner?.id ?? ratingModal.order.deliveryPartnerId ?? '',
+        rating: sanitizeRating(custStars),
+        reason: cleanReason,
         nextStatus: ratingModal.nextStatus,
       });
       setRatingModal(null);
@@ -135,87 +117,46 @@ export const DeliveryPanelScreen: React.FC = () => {
     }
   };
 
-  // ==================== CLEAN LOGIN VIEW ====================
-  if (!partner) {
+  // ==================== UNLINKED RIDER PROFILE NOTICE ====================
+  if (!partner && !isAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-5">
+        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-4">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Customer App
+          </Link>
+          <div className="w-11 h-11 rounded-xl bg-[#F0FDF4] text-[#15803D] border border-green-100 flex items-center justify-center">
+            <Bike className="w-5 h-5" />
+          </div>
           <div>
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827] mb-4"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to Customer App
-            </Link>
-            <div className="w-11 h-11 rounded-xl bg-[#F0FDF4] text-[#15803D] border border-green-100 flex items-center justify-center mb-3">
-              <Bike className="w-5 h-5" />
-            </div>
-            <h1 className="font-heading text-[20px] font-bold text-[#111827]">
-              Delivery Partner Login
+            <h1 className="font-heading text-[19px] font-bold text-[#111827]">
+              Rider Profile Not Linked
             </h1>
-            <p className="text-[13px] text-[#6B7280] mt-1">
-              View assigned deliveries, collect COD, and complete customer ratings.
+            <p className="text-[13px] text-[#6B7280] mt-1 leading-relaxed">
+              Your account has <span className="font-mono font-semibold">delivery_partner</span>{' '}
+              role, but no <span className="font-mono font-semibold">delivery_partner_id</span> is
+              linked in <span className="font-mono">public.user_profiles</span> yet. Ask Admin to
+              link your rider profile.
             </p>
           </div>
-
-          <form onSubmit={handleLogin} className="space-y-3.5">
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-                Mobile Number
-              </label>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                required
-                value={phoneInput}
-                onChange={(e) => {
-                  setPhoneInput(e.target.value.replace(/\D/g, ''));
-                  setLoginError('');
-                }}
-                placeholder="9000009001"
-                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] tabular-nums focus:outline-none focus:border-[#15803D]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Passcode</label>
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                value={passcodeInput}
-                onChange={(e) => {
-                  setPasscodeInput(e.target.value);
-                  setLoginError('');
-                }}
-                placeholder="••••"
-                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] font-bold tracking-widest focus:outline-none focus:border-[#15803D]"
-              />
-              <p className="text-[11px] text-[#6B7280] mt-1.5">
-                Default demo rider: <span className="font-mono font-semibold">9000009001</span> /{' '}
-                <span className="font-mono font-semibold">1234</span>
-              </p>
-            </div>
-
-            {loginError && (
-              <p className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-xl">
-                {loginError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-semibold text-[14px] transition"
-            >
-              Sign In
-            </button>
-          </form>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[13px] font-semibold text-[#111827]"
+          >
+            Sign Out
+          </button>
         </div>
       </div>
     );
   }
+
+  const displayName = partner?.name ?? 'Admin Dispatch View';
+  const displayRating = partner ? partner.avgRating.toFixed(1) : '5.0';
 
   // ==================== RESPONSIVE DELIVERY DASHBOARD ====================
   return (
@@ -232,11 +173,11 @@ export const DeliveryPanelScreen: React.FC = () => {
               </p>
               <div className="flex items-center gap-2 mt-0.5">
                 <h1 className="font-heading text-[16px] font-bold text-[#111827] truncate">
-                  {partner.name}
+                  {displayName}
                 </h1>
                 <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#15803D] bg-[#F0FDF4] px-2 py-0.5 rounded-full">
                   <Star className="w-3 h-3 fill-[#15803D] text-[#15803D]" />
-                  {partner.avgRating.toFixed(1)}
+                  {displayRating}
                 </span>
               </div>
             </div>
@@ -308,7 +249,7 @@ export const DeliveryPanelScreen: React.FC = () => {
                 : 'No completed deliveries yet'}
             </p>
             <p className="text-[12px] text-[#6B7280]">
-              Orders assigned to {partner.name} from /shop or /admin will appear here.
+              Orders assigned to {displayName} from /shop or /admin will appear here.
             </p>
           </div>
         ) : (

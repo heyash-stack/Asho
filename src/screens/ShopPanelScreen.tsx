@@ -28,8 +28,11 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
-
-const SHOP_SESSION_KEY = 'asho_shop_store_id_v1';
+import {
+  sanitizePrice,
+  sanitizeText,
+  validateMenuImageFile,
+} from '../utils/sanitize';
 
 const STATUS_META: {
   id: OrderStatus;
@@ -81,20 +84,11 @@ export const ShopPanelScreen: React.FC = () => {
     saveProduct,
     deleteProduct,
     toggleProductStock,
-    showToast,
+    userProfile,
+    signOutAuth,
   } = useApp();
 
-  const [loggedStoreId, setLoggedStoreId] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(SHOP_SESSION_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [emailInput, setEmailInput] = useState('cafe@asho.in');
-  const [passcodeInput, setPasscodeInput] = useState('');
-  const [loginError, setLoginError] = useState('');
-
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [tab, setTab] = useState<'orders' | 'menu'>('orders');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'active' | 'all'>('active');
@@ -109,10 +103,22 @@ export const ShopPanelScreen: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const activeStore = useMemo(
-    () => (loggedStoreId ? stores.find((s) => s.id === loggedStoreId) ?? stores[0] : null),
-    [loggedStoreId, stores]
-  );
+  const isAdmin = userProfile?.role === 'admin';
+
+  // Authoritative store binding from `public.user_profiles.store_id` (admins can switch stores)
+  const activeStore = useMemo(() => {
+    if (isAdmin) {
+      if (selectedStoreId) return stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
+      if (userProfile?.storeId) {
+        return stores.find((s) => s.id === userProfile.storeId) ?? stores[0] ?? null;
+      }
+      return stores[0] ?? null;
+    }
+    if (userProfile?.storeId) {
+      return stores.find((s) => s.id === userProfile.storeId) ?? null;
+    }
+    return null;
+  }, [isAdmin, selectedStoreId, stores, userProfile?.storeId]);
 
   const storeOrders = useMemo(() => {
     if (!activeStore) return [];
@@ -129,36 +135,8 @@ export const ShopPanelScreen: React.FC = () => {
     return products.filter((p) => p.storeId === activeStore.id || stores.length === 1);
   }, [products, activeStore, stores.length]);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = emailInput.trim().toLowerCase();
-    const matched = stores.find(
-      (s) =>
-        (s.ownerEmail?.toLowerCase() === cleanEmail || cleanEmail === 'cafe@asho.in') &&
-        (s.passcode || '1234') === passcodeInput.trim()
-    );
-    if (!matched) {
-      setLoginError('Invalid owner email or passcode.');
-      return;
-    }
-    setLoginError('');
-    setLoggedStoreId(matched.id);
-    try {
-      sessionStorage.setItem(SHOP_SESSION_KEY, matched.id);
-    } catch {
-      // ignore
-    }
-    if (soundEnabled) playOrderBeepOnce();
-  };
-
   const handleLogout = () => {
-    setLoggedStoreId(null);
-    setPasscodeInput('');
-    try {
-      sessionStorage.removeItem(SHOP_SESSION_KEY);
-    } catch {
-      // ignore
-    }
+    void signOutAuth();
   };
 
   const handleToggleSound = () => {
@@ -170,8 +148,11 @@ export const ShopPanelScreen: React.FC = () => {
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFormError('Please choose an image file.');
+    const validation = validateMenuImageFile(file);
+    if (!validation.valid) {
+      setFormError(validation.error || 'Only JPG, PNG, or WEBP images up to 2 MB are allowed.');
+      setSelectedFile(null);
+      e.target.value = '';
       return;
     }
     setSelectedFile(file);
@@ -208,13 +189,15 @@ export const ShopPanelScreen: React.FC = () => {
   const handleSaveMenuItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeStore) return;
-    const priceNum = Number(formState.price);
-    if (!formState.name.trim()) {
-      setFormError('Enter item name.');
+    const cleanName = sanitizeText(formState.name, 80);
+    const cleanUnit = sanitizeText(formState.unit, 60) || '1 Serving';
+    const priceNum = sanitizePrice(formState.price, 1, 20000);
+    if (!cleanName) {
+      setFormError('Enter a valid item name.');
       return;
     }
-    if (!Number.isFinite(priceNum) || priceNum <= 0) {
-      setFormError('Enter a valid price in ₹.');
+    if (priceNum === null) {
+      setFormError('Enter a valid price in ₹ (1 – 20,000).');
       return;
     }
 
@@ -225,19 +208,19 @@ export const ShopPanelScreen: React.FC = () => {
       if (selectedFile) {
         if (isSupabaseConfigured) {
           const uploaded = await uploadMenuImage(selectedFile, activeStore.id);
-          if (uploaded.publicUrl) {
-            finalImageUrl = uploaded.publicUrl;
-          } else {
-            showToast(`Storage warning (${uploaded.errorMessage}) — saved with local preview.`);
-            finalImageUrl = previewDataUrl;
+          if (!uploaded.publicUrl) {
+            setFormError(
+              uploaded.errorMessage || 'Image upload blocked by storage security policy.'
+            );
+            return;
           }
+          finalImageUrl = uploaded.publicUrl;
         } else {
           finalImageUrl = previewDataUrl;
         }
       }
 
-      const slug = formState.name
-        .trim()
+      const slug = cleanName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '')
@@ -246,20 +229,24 @@ export const ShopPanelScreen: React.FC = () => {
       const productPayload: Product = {
         id: formState.id || `cafe-${slug || 'item'}-${Math.floor(100 + Math.random() * 900)}`,
         storeId: activeStore.id,
-        category: formState.category,
-        name: { en: formState.name.trim(), hi: formState.name.trim() },
-        unit: { en: formState.unit.trim() || '1 Serving', hi: formState.unit.trim() || '1 सर्विंग' },
-        price: Math.round(priceNum),
-        mrp: Math.round(priceNum),
+        category: sanitizeText(formState.category, 40) || 'Snacks',
+        name: { en: cleanName, hi: cleanName },
+        unit: { en: cleanUnit, hi: cleanUnit },
+        price: priceNum,
+        mrp: priceNum,
         emoji: '☕',
         imageUrl: finalImageUrl,
         bgTint: 'bg-[#FDF6EE]',
         isBestseller: false,
         inStock: formState.inStock,
-        searchKeywords: [formState.name.trim().toLowerCase(), formState.category.toLowerCase()],
+        searchKeywords: [cleanName.toLowerCase(), formState.category.toLowerCase()],
       };
 
-      await saveProduct(productPayload);
+      const res = await saveProduct(productPayload);
+      if (isSupabaseConfigured && !res.ok) {
+        setFormError(res.errorMessage || 'Unable to save menu item.');
+        return;
+      }
       setIsFormOpen(false);
       setFormState(EMPTY_MENU_FORM);
       setSelectedFile(null);
@@ -269,81 +256,38 @@ export const ShopPanelScreen: React.FC = () => {
     }
   };
 
-  // ==================== CLEAN LOGIN VIEW ====================
+  // ==================== UNASSIGNED STORE NOTICE ====================
   if (!activeStore) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-5">
+        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-4">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Customer App
+          </Link>
+          <div className="w-11 h-11 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center">
+            <Coffee className="w-5 h-5" />
+          </div>
           <div>
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827] mb-4"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to Customer App
-            </Link>
-            <div className="w-11 h-11 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center mb-3">
-              <Coffee className="w-5 h-5" />
-            </div>
-            <h1 className="font-heading text-[20px] font-bold text-[#111827]">
-              Cafe Partner Login
+            <h1 className="font-heading text-[19px] font-bold text-[#111827]">
+              No Cafe Store Linked
             </h1>
-            <p className="text-[13px] text-[#6B7280] mt-1">
-              Manage incoming orders, assign riders, and update your cafe menu.
+            <p className="text-[13px] text-[#6B7280] mt-1 leading-relaxed">
+              Your account has <span className="font-mono font-semibold">shop_owner</span> access,
+              but no <span className="font-mono font-semibold">store_id</span> is assigned yet in{' '}
+              <span className="font-mono">public.user_profiles</span>. Ask an Admin to link your cafe.
             </p>
           </div>
-
-          <form onSubmit={handleLogin} className="space-y-3.5">
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-                Owner Email
-              </label>
-              <input
-                type="email"
-                required
-                value={emailInput}
-                onChange={(e) => {
-                  setEmailInput(e.target.value);
-                  setLoginError('');
-                }}
-                placeholder="cafe@asho.in"
-                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[12px] font-medium text-[#6B7280] mb-1">Passcode</label>
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                value={passcodeInput}
-                onChange={(e) => {
-                  setPasscodeInput(e.target.value);
-                  setLoginError('');
-                }}
-                placeholder="••••"
-                className="w-full rounded-xl border border-[#E8ECF0] px-3.5 py-2.5 text-[14px] font-bold tracking-widest text-[#111827] focus:outline-none focus:border-[#EA580C]"
-              />
-              <p className="text-[11px] text-[#6B7280] mt-1.5">
-                Default demo login: <span className="font-mono font-semibold">cafe@asho.in</span> /{' '}
-                <span className="font-mono font-semibold">1234</span>
-              </p>
-            </div>
-
-            {loginError && (
-              <p className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-xl">
-                {loginError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-semibold text-[14px] transition"
-            >
-              Sign In to Cafe Panel
-            </button>
-          </form>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[13px] font-semibold text-[#111827]"
+          >
+            Sign Out
+          </button>
         </div>
       </div>
     );
@@ -383,6 +327,20 @@ export const ShopPanelScreen: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && stores.length > 1 && (
+              <select
+                value={activeStore.id}
+                onChange={(e) => setSelectedStoreId(e.target.value)}
+                aria-label="Select cafe store"
+                className="rounded-full border border-[#E8ECF0] bg-white px-2.5 py-1.5 text-[12px] font-semibold text-[#111827]"
+              >
+                {stores.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name.en}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => void toggleStoreOpen(activeStore.id)}
@@ -744,12 +702,12 @@ export const ShopPanelScreen: React.FC = () => {
               {/* Direct Image Upload from Phone Camera/Gallery -> Supabase Storage `menu-images` */}
               <div>
                 <label className="block text-[12px] font-medium text-[#6B7280] mb-1.5">
-                  Item Photo (Camera / Gallery)
+                  Item Photo (JPG, PNG, WEBP • Max 2 MB)
                 </label>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   onChange={handleFilePick}
                   className="hidden"
                 />

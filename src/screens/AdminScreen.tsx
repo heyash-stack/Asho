@@ -2,15 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowLeft,
   Bike,
   Camera,
   ClipboardList,
   Coffee,
   Eye,
-  KeyRound,
   Loader2,
-  Lock,
+  LogOut,
   MapPin,
   Pencil,
   Phone,
@@ -32,8 +30,12 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
-
-const ADMIN_SESSION_KEY = 'asho_admin_unlocked_v1';
+import {
+  sanitizePhone,
+  sanitizePrice,
+  sanitizeText,
+  validateMenuImageFile,
+} from '../utils/sanitize';
 
 const ORDER_STATUSES: { id: OrderStatus; label: string; cls: string }[] = [
   { id: 'pending', label: 'Pending', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
@@ -73,39 +75,9 @@ export const AdminScreen: React.FC = () => {
     toggleCustomerDefaulter,
     catalogSource,
     authUser,
-    openAccountVerification,
+    signOutAuth,
     showToast,
   } = useApp();
-
-  const configuredPasscode = import.meta.env.VITE_ADMIN_PASSCODE?.trim() || '1234';
-  const hasCustomPasscode = Boolean(import.meta.env.VITE_ADMIN_PASSCODE?.trim());
-  const allowedEmails = useMemo(() => {
-    const raw = import.meta.env.VITE_ADMIN_EMAILS?.trim();
-    if (!raw) return [];
-    return raw
-      .split(',')
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean);
-  }, []);
-
-  const [passcodeUnlocked, setPasscodeUnlocked] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [passcodeInput, setPasscodeInput] = useState('');
-  const [authError, setAuthError] = useState('');
-
-  const isAuthUserAdmin = useMemo(() => {
-    if (!authUser) return false;
-    if (authUser.app_metadata?.role === 'admin') return true;
-    if (allowedEmails.length === 0) return true;
-    return Boolean(authUser.email && allowedEmails.includes(authUser.email.toLowerCase()));
-  }, [authUser, allowedEmails]);
-
-  const isAuthorized = passcodeUnlocked || isAuthUserAdmin;
 
   const [tab, setTab] = useState<'orders' | 'stores' | 'delivery' | 'defaulters'>('orders');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -119,7 +91,6 @@ export const AdminScreen: React.FC = () => {
     name: '',
     ownerName: '',
     ownerEmail: '',
-    passcode: '1234',
     phone: '',
     address: '',
     isOpen: true,
@@ -139,9 +110,10 @@ export const AdminScreen: React.FC = () => {
   });
   const [menuFile, setMenuFile] = useState<File | null>(null);
   const [menuPreview, setMenuPreview] = useState('');
+  const [menuError, setMenuError] = useState('');
   const [isSavingMenu, setIsSavingMenu] = useState(false);
 
-  const [dpForm, setDpForm] = useState({ name: '', phone: '', passcode: '1234' });
+  const [dpForm, setDpForm] = useState({ name: '', phone: '' });
   const [dpError, setDpError] = useState('');
 
   const [flagPhone, setFlagPhone] = useState('');
@@ -161,38 +133,13 @@ export const AdminScreen: React.FC = () => {
     [customers]
   );
 
-  const handleUnlock = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (passcodeInput.trim() === configuredPasscode) {
-      setPasscodeUnlocked(true);
-      setAuthError('');
-      setPasscodeInput('');
-      try {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
-      } catch {
-        // ignore
-      }
-      if (soundEnabled) playOrderBeepOnce();
-    } else {
-      setAuthError('Incorrect admin passcode.');
-    }
-  };
-
-  const handleLock = () => {
-    setPasscodeUnlocked(false);
-    try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleSaveStoreForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!storeDraft.name.trim()) return;
-    const cleanPhone = storeDraft.phone.replace(/\D/g, '') || '9000000301';
-    const slug = storeDraft.name
-      .trim()
+    const cleanName = sanitizeText(storeDraft.name, 80);
+    if (!cleanName) return;
+    const cleanPhone = sanitizePhone(storeDraft.phone) || '9000000301';
+    const cleanAddr = sanitizeText(storeDraft.address, 160) || 'Main Market, Awala Kot';
+    const slug = cleanName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .slice(0, 20);
@@ -200,13 +147,12 @@ export const AdminScreen: React.FC = () => {
     const payload: Store = {
       id: storeDraft.id || `cafe-${slug}-${Math.floor(100 + Math.random() * 900)}`,
       category: 'cafe',
-      name: { en: storeDraft.name.trim(), hi: storeDraft.name.trim() },
-      ownerName: storeDraft.ownerName.trim() || 'Cafe Owner',
-      ownerEmail: storeDraft.ownerEmail.trim() || 'cafe@asho.in',
-      passcode: storeDraft.passcode.trim() || '1234',
+      name: { en: cleanName, hi: cleanName },
+      ownerName: sanitizeText(storeDraft.ownerName, 80) || 'Cafe Owner',
+      ownerEmail: sanitizeText(storeDraft.ownerEmail, 120) || 'cafe@asho.in',
       address: {
-        en: storeDraft.address.trim() || 'Main Market, Awala Kot',
-        hi: storeDraft.address.trim() || 'मेन मार्केट, अवला कोट',
+        en: cleanAddr,
+        hi: cleanAddr,
       },
       phone: cleanPhone,
       whatsapp: cleanPhone.startsWith('91') ? cleanPhone : `91${cleanPhone}`,
@@ -224,23 +170,32 @@ export const AdminScreen: React.FC = () => {
 
   const handleSaveMenuForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    const priceNum = Number(menuDraft.price);
-    if (!menuDraft.name.trim() || !Number.isFinite(priceNum) || priceNum <= 0) return;
+    const cleanName = sanitizeText(menuDraft.name, 80);
+    const cleanUnit = sanitizeText(menuDraft.unit, 60) || '1 Serving';
+    const priceNum = sanitizePrice(menuDraft.price, 1, 20000);
+    if (!cleanName || priceNum === null) {
+      setMenuError('Enter a valid item name and price (₹1 – ₹20,000).');
+      return;
+    }
 
+    setMenuError('');
     setIsSavingMenu(true);
     try {
       let imageUrl = menuDraft.existingImageUrl || undefined;
       if (menuFile) {
         if (isSupabaseConfigured) {
           const uploaded = await uploadMenuImage(menuFile, menuDraft.storeId || activeCafeStore.id);
-          imageUrl = uploaded.publicUrl ?? menuPreview;
+          if (!uploaded.publicUrl) {
+            setMenuError(uploaded.errorMessage || 'Image upload rejected by storage policy.');
+            return;
+          }
+          imageUrl = uploaded.publicUrl;
         } else {
           imageUrl = menuPreview;
         }
       }
 
-      const slug = menuDraft.name
-        .trim()
+      const slug = cleanName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .slice(0, 20);
@@ -248,19 +203,23 @@ export const AdminScreen: React.FC = () => {
       const prod: Product = {
         id: menuDraft.id || `cafe-${slug}-${Math.floor(100 + Math.random() * 900)}`,
         storeId: menuDraft.storeId || activeCafeStore.id,
-        category: menuDraft.category,
-        name: { en: menuDraft.name.trim(), hi: menuDraft.name.trim() },
-        unit: { en: menuDraft.unit.trim() || '1 Serving', hi: menuDraft.unit.trim() || '1 सर्विंग' },
-        price: Math.round(priceNum),
-        mrp: Math.round(priceNum),
+        category: sanitizeText(menuDraft.category, 40) || 'Snacks',
+        name: { en: cleanName, hi: cleanName },
+        unit: { en: cleanUnit, hi: cleanUnit },
+        price: priceNum,
+        mrp: priceNum,
         emoji: '☕',
         imageUrl,
         bgTint: 'bg-[#FDF6EE]',
         inStock: menuDraft.inStock,
-        searchKeywords: [menuDraft.name.trim().toLowerCase(), menuDraft.category.toLowerCase()],
+        searchKeywords: [cleanName.toLowerCase(), menuDraft.category.toLowerCase()],
       };
 
-      await saveProduct(prod);
+      const res = await saveProduct(prod);
+      if (isSupabaseConfigured && !res.ok) {
+        setMenuError(res.errorMessage || 'Unable to save menu item.');
+        return;
+      }
       setMenuFormOpen(false);
       setMenuFile(null);
       setMenuPreview('');
@@ -271,120 +230,40 @@ export const AdminScreen: React.FC = () => {
 
   const handleAddDeliveryBoy = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanPhone = dpForm.phone.replace(/\D/g, '').slice(-10);
-    if (!dpForm.name.trim() || cleanPhone.length !== 10 || !dpForm.passcode.trim()) {
-      setDpError('Enter name, valid 10-digit phone, and passcode.');
+    const cleanName = sanitizeText(dpForm.name, 80);
+    const cleanPhone = sanitizePhone(dpForm.phone);
+    if (!cleanName || cleanPhone.length !== 10) {
+      setDpError('Enter rider name and valid 10-digit phone number.');
       return;
     }
     setDpError('');
     await saveDeliveryPartner({
-      name: dpForm.name.trim(),
+      name: cleanName,
       phone: cleanPhone,
-      passcode: dpForm.passcode.trim(),
       avgRating: 5.0,
       totalRatings: 0,
       isActive: true,
     });
-    setDpForm({ name: '', phone: '', passcode: '1234' });
+    setDpForm({ name: '', phone: '' });
   };
 
   const handleManualFlagDefaulter = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = flagPhone.replace(/\D/g, '').slice(-10);
+    const clean = sanitizePhone(flagPhone);
     if (clean.length !== 10) {
       showToast('Enter a valid 10-digit phone number.');
       return;
     }
     await toggleCustomerDefaulter(
       clean,
-      flagName.trim() || 'Customer',
+      sanitizeText(flagName, 80) || 'Customer',
       true,
-      flagReason.trim() || 'Flagged by Admin'
+      sanitizeText(flagReason, 200) || 'Flagged by Admin'
     );
     setFlagPhone('');
     setFlagName('');
     setFlagReason('');
   };
-
-  // ==================== CLEAN PROTECTED LOGIN GATE ====================
-  if (!isAuthorized) {
-    return (
-      <div className="min-h-screen flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-5">
-          <div>
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#6B7280] hover:text-[#111827] mb-4"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Back to Home
-            </Link>
-            <div className="w-11 h-11 rounded-xl bg-[#F5F7FA] text-[#111827] border border-[#E8ECF0] flex items-center justify-center mb-3">
-              <Lock className="w-5 h-5" />
-            </div>
-            <h1 className="font-heading text-[20px] font-bold text-[#111827]">
-              Asho Admin Panel
-            </h1>
-            <p className="text-[13px] text-[#6B7280] mt-1">
-              Sign in with an authorized admin account or unlock with passcode.
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <button
-              type="button"
-              onClick={openAccountVerification}
-              className="w-full py-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-semibold text-[14px] inline-flex items-center justify-center gap-2 transition"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Sign In with Supabase Auth
-            </button>
-
-            <div className="relative flex items-center justify-center">
-              <div className="border-t border-[#E8ECF0] w-full" />
-              <span className="bg-white px-3 text-[10px] font-semibold text-[#6B7280] uppercase">
-                Or Passcode
-              </span>
-              <div className="border-t border-[#E8ECF0] w-full" />
-            </div>
-
-            <form onSubmit={handleUnlock} className="space-y-3">
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  value={passcodeInput}
-                  onChange={(e) => {
-                    setPasscodeInput(e.target.value);
-                    setAuthError('');
-                  }}
-                  placeholder="Admin Passcode"
-                  className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-[#E8ECF0] text-[14px] font-bold tracking-widest focus:outline-none focus:border-[#EA580C]"
-                />
-              </div>
-              {!hasCustomPasscode && (
-                <p className="text-[11px] text-[#6B7280]">
-                  Default dev passcode: <span className="font-mono font-semibold">1234</span>
-                </p>
-              )}
-              {authError && (
-                <p className="text-[12px] text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-xl">
-                  {authError}
-                </p>
-              )}
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-[#111827] hover:bg-slate-800 text-white font-semibold text-[14px]"
-              >
-                Unlock Admin Panel
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const popupIsDefaulter = latestIncomingOrder
     ? Boolean(getCustomerByPhone(latestIncomingOrder.customerPhone)?.isDefaulter)
@@ -415,7 +294,7 @@ export const AdminScreen: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-[#6B7280]">
-                Orders, Cafe Stores, Riders & Defaulter Oversight
+                DB-Verified Admin • {authUser?.email || authUser?.phone || 'Authorized'}
               </p>
             </div>
           </div>
@@ -438,16 +317,14 @@ export const AdminScreen: React.FC = () => {
               <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
             </button>
 
-            {passcodeUnlocked && !isAuthUserAdmin && (
-              <button
-                type="button"
-                onClick={handleLock}
-                className="px-3 py-1.5 rounded-full border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] text-[12px] font-semibold inline-flex items-center gap-1"
-              >
-                <Lock className="w-3 h-3" />
-                Lock
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => void signOutAuth()}
+              className="px-3 py-1.5 rounded-full border border-[#E8ECF0] text-[#6B7280] hover:text-[#111827] text-[12px] font-semibold inline-flex items-center gap-1"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
 
             <Link
               to="/"
@@ -707,7 +584,6 @@ export const AdminScreen: React.FC = () => {
                       name: '',
                       ownerName: '',
                       ownerEmail: '',
-                      passcode: '1234',
                       phone: '',
                       address: '',
                       isOpen: true,
@@ -742,18 +618,24 @@ export const AdminScreen: React.FC = () => {
                   />
                   <div className="grid grid-cols-2 gap-2.5">
                     <input
-                      value={storeDraft.ownerEmail}
-                      onChange={(e) => setStoreDraft((s) => ({ ...s, ownerEmail: e.target.value }))}
-                      placeholder="Owner Email (/shop)"
+                      value={storeDraft.ownerName}
+                      onChange={(e) => setStoreDraft((s) => ({ ...s, ownerName: e.target.value }))}
+                      placeholder="Owner Name"
                       className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
                     />
                     <input
-                      value={storeDraft.passcode}
-                      onChange={(e) => setStoreDraft((s) => ({ ...s, passcode: e.target.value }))}
-                      placeholder="Passcode"
+                      type="email"
+                      value={storeDraft.ownerEmail}
+                      onChange={(e) => setStoreDraft((s) => ({ ...s, ownerEmail: e.target.value }))}
+                      placeholder="Owner Email (Supabase Auth)"
                       className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
                     />
                   </div>
+                  <p className="text-[11px] text-[#6B7280]">
+                    Cafe owners sign in via Supabase Auth; link their role and{' '}
+                    <span className="font-mono">store_id</span> in{' '}
+                    <span className="font-mono">public.user_profiles</span>.
+                  </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <input
                       value={storeDraft.phone}
@@ -788,7 +670,7 @@ export const AdminScreen: React.FC = () => {
                         {st.name.en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : st.name.en}
                       </p>
                       <p className="text-[12px] text-[#6B7280] truncate">
-                        {st.ownerEmail || 'cafe@asho.in'} • Pass: {st.passcode || '1234'}
+                        {st.ownerEmail || 'Owner via Supabase Auth'}
                       </p>
                       <p className="text-[11px] text-[#6B7280] truncate">{st.address.en}</p>
                     </div>
@@ -812,7 +694,6 @@ export const AdminScreen: React.FC = () => {
                             name: st.name.en,
                             ownerName: st.ownerName,
                             ownerEmail: st.ownerEmail || '',
-                            passcode: st.passcode || '1234',
                             phone: st.phone,
                             address: st.address.en,
                             isOpen: st.isOpen,
@@ -903,11 +784,21 @@ export const AdminScreen: React.FC = () => {
                   <input
                     ref={menuFileRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (!f) return;
+                      const check = validateMenuImageFile(f);
+                      if (!check.valid) {
+                        setMenuError(
+                          check.error || 'Only JPG, PNG, or WEBP images up to 2 MB are allowed.'
+                        );
+                        setMenuFile(null);
+                        e.target.value = '';
+                        return;
+                      }
+                      setMenuError('');
                       setMenuFile(f);
                       const reader = new FileReader();
                       reader.onload = () => setMenuPreview(String(reader.result || ''));
@@ -920,8 +811,15 @@ export const AdminScreen: React.FC = () => {
                     className="w-full py-3 rounded-xl border border-dashed border-slate-300 bg-[#F5F7FA] text-[#6B7280] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     <Camera className="w-4 h-4" />
-                    <span>{menuPreview ? 'Change Photo' : 'Upload Item Photo'}</span>
+                    <span>
+                      {menuPreview ? 'Change Photo (JPG/PNG/WEBP ≤ 2 MB)' : 'Upload Photo (JPG/PNG/WEBP ≤ 2 MB)'}
+                    </span>
                   </button>
+                  {menuError && (
+                    <p className="text-[12px] text-[#991B1B] bg-[#FEF2F2] px-3 py-2 rounded-xl">
+                      {menuError}
+                    </p>
+                  )}
                   {menuPreview && (
                     <img
                       src={menuPreview}
@@ -1019,9 +917,9 @@ export const AdminScreen: React.FC = () => {
             >
               <h2 className="font-heading text-[14px] font-bold text-[#111827] flex items-center gap-1.5">
                 <Bike className="w-4 h-4 text-[#15803D]" />
-                Add Delivery Partner (/delivery login)
+                Add Delivery Partner
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   required
                   value={dpForm.name}
@@ -1040,14 +938,13 @@ export const AdminScreen: React.FC = () => {
                   placeholder="10-Digit Phone *"
                   className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
                 />
-                <input
-                  required
-                  value={dpForm.passcode}
-                  onChange={(e) => setDpForm((s) => ({ ...s, passcode: e.target.value }))}
-                  placeholder="Passcode *"
-                  className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
-                />
               </div>
+              <p className="text-[11px] text-[#6B7280]">
+                Riders authenticate via Supabase Auth; assign{' '}
+                <span className="font-mono">delivery_partner</span> role and{' '}
+                <span className="font-mono">delivery_partner_id</span> in{' '}
+                <span className="font-mono">public.user_profiles</span>.
+              </p>
               {dpError && <p className="text-[12px] text-[#991B1B]">{dpError}</p>}
               <button
                 type="submit"
@@ -1076,7 +973,7 @@ export const AdminScreen: React.FC = () => {
                         <a href={`tel:${dp.phone}`} className="text-[#15803D] font-semibold">
                           {dp.phone}
                         </a>
-                        <span>• Pass: {dp.passcode}</span>
+                        <span>• Auth Managed</span>
                       </p>
                       <div className="flex items-center gap-2 mt-1.5 text-[12px]">
                         <span className="inline-flex items-center gap-0.5 font-bold text-[#EA580C]">
