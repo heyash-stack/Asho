@@ -4,7 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const FloatingCartBar: React.FC = () => {
-  const { cartCount, grandTotal, lang } = useApp();
+  const { cartCount, cartSubtotal, lang } = useApp();
   const { pathname } = useLocation();
 
   if (
@@ -35,7 +35,7 @@ export const FloatingCartBar: React.FC = () => {
               : 'Items'}
           </span>
           <span className="opacity-45">|</span>
-          <span className="font-bold text-[14px]">₹{grandTotal}</span>
+          <span className="font-bold text-[14px]">₹{cartSubtotal}</span>
         </div>
 
         <span className="inline-flex items-center gap-1.5 text-[13px] font-bold">

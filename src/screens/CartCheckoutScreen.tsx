@@ -6,25 +6,27 @@ import {
   Check,
   Clock,
   Copy,
+  Crosshair,
   ExternalLink,
+  Loader2,
+  MapPin,
   MessageCircle,
   Minus,
   Plus,
-  QrCode,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
 import { CustomerProfile, Order, PaymentMode, PaymentStatus, Product } from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import {
-  buildUpiIntentUrl,
+  buildUpiAppDeepLinks,
   DEFAULT_UPI_ID,
-  DEFAULT_UPI_PAYEE,
-  isMobileDevice,
 } from '../utils/upi';
+import { findNearestVillage } from '../utils/distance';
 import {
   isValidIndianPhone,
   sanitizePhone,
@@ -38,17 +40,20 @@ export const CartCheckoutScreen: React.FC = () => {
     locations,
     activeCafeStore,
     products,
-    getLocationById,
+    appSettings,
+    authUser,
+    userProfile,
     checkCustomerDefaulter,
     selectedVillageId,
+    hasChosenVillage,
     selectVillage,
+    customerGpsCoords,
+    setCustomerGpsCoords,
+    computeDeliveryQuote,
     cart,
     addToCart,
     decrementCart,
     cartSubtotal,
-    deliveryFee,
-    grandTotal,
-    amountForFreeDelivery,
     savedCustomer,
     placeCartOrder,
     isSubmittingOrder,
@@ -56,24 +61,41 @@ export const CartCheckoutScreen: React.FC = () => {
     isPhoneVerified,
     needsOtpForOrder,
     requestTwoStepVerification,
+    openAccountVerification,
   } = useApp();
 
   const [customerName, setCustomerName] = useState(savedCustomer.name);
   const [customerPhone, setCustomerPhone] = useState(savedCustomer.phone);
+  const [checkoutVillageId, setCheckoutVillageId] = useState<string>(
+    hasChosenVillage ? selectedVillageId : ''
+  );
   const [landmark, setLandmark] = useState(savedCustomer.landmark);
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>('cod');
+
+  // COD is disabled by default; default payment mode is strictly UPI
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>('upi');
   const [upiInitiated, setUpiInitiated] = useState(false);
   const [upiMarkedPaid, setUpiMarkedPaid] = useState(false);
   const [upiRef, setUpiRef] = useState('');
-  const [showQrOnMobile, setShowQrOnMobile] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState('');
 
-  const [defaulterProfile, setDefaulterProfile] = useState<CustomerProfile | null>(null);
-  const [isCheckingDefaulter, setIsCheckingDefaulter] = useState(false);
+  const [isLocatingGps, setIsLocatingGps] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState('');
 
-  const mobileUser = useMemo(() => isMobileDevice(), []);
-  const village = getLocationById(selectedVillageId);
+  const [checkedProfile, setCheckedProfile] = useState<CustomerProfile | null>(null);
+  const [isCheckingEligibility, setIsCheckingEligibility] = useState(false);
+
+  // Sync checkout village if user selects one via TopBar modal
+  useEffect(() => {
+    if (hasChosenVillage && selectedVillageId) {
+      setCheckoutVillageId(selectedVillageId);
+    }
+  }, [hasChosenVillage, selectedVillageId]);
+
+  const selectedVillageObj = useMemo(
+    () => (checkoutVillageId ? locations.find((v) => v.id === checkoutVillageId) ?? null : null),
+    [checkoutVillageId, locations]
+  );
 
   const displayCafeName =
     activeCafeStore.name.en === 'Asho Town Cafe'
@@ -82,31 +104,42 @@ export const CartCheckoutScreen: React.FC = () => {
         : 'ChahaChillum Cafe'
       : activeCafeStore.name[lang];
 
-  // Check customers table by phone for defaulter status
+  // Check server-side COD eligibility, per-user free delivery & defaulter status
   useEffect(() => {
-    const clean = customerPhone.replace(/\D/g, '');
+    const clean = sanitizePhone(customerPhone);
     if (clean.length !== 10) {
-      setDefaulterProfile(null);
+      setCheckedProfile(null);
       return;
     }
 
     let cancelled = false;
-    setIsCheckingDefaulter(true);
+    setIsCheckingEligibility(true);
     void checkCustomerDefaulter(clean).then((profile) => {
       if (cancelled) return;
-      setDefaulterProfile(profile);
-      setIsCheckingDefaulter(false);
-      if (profile?.isDefaulter) {
-        setPaymentMode('upi');
-      }
+      setCheckedProfile(profile);
+      setIsCheckingEligibility(false);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [customerPhone, checkCustomerDefaulter]);
+  }, [customerPhone, authUser?.id, checkCustomerDefaulter]);
 
-  const isCodBlocked = Boolean(defaulterProfile?.isDefaulter);
+  const isDefaulter = Boolean(checkedProfile?.isDefaulter);
+
+  // COD is shown ONLY if logged-in user has `cod_enabled = true` (set by Admin) and is not a defaulter
+  const isCodEnabledForUser = Boolean(
+    authUser &&
+      !isDefaulter &&
+      (Boolean(userProfile?.codEnabled) || Boolean(checkedProfile?.codEnabled))
+  );
+
+  // Force back to UPI if COD is not allowed
+  useEffect(() => {
+    if (!isCodEnabledForUser && paymentMode === 'cod') {
+      setPaymentMode('upi');
+    }
+  }, [isCodEnabledForUser, paymentMode]);
 
   const cartItemsResolved = useMemo(() => {
     return cart
@@ -117,28 +150,93 @@ export const CartCheckoutScreen: React.FC = () => {
       .filter((x): x is { product: Product; quantity: number } => x !== null);
   }, [cart, products]);
 
+  // Distance-Based Delivery Quote (₹10/km via Haversine; only shown after location/distance is determined)
+  const deliveryQuote = useMemo(() => {
+    if (!checkoutVillageId && !customerGpsCoords) return null;
+    return computeDeliveryQuote(
+      checkoutVillageId || null,
+      customerGpsCoords,
+      Boolean(checkedProfile?.freeDeliveryEnabled)
+    );
+  }, [
+    checkoutVillageId,
+    customerGpsCoords,
+    computeDeliveryQuote,
+    checkedProfile?.freeDeliveryEnabled,
+  ]);
+
+  const calculatedDeliveryFee = deliveryQuote ? deliveryQuote.deliveryFee : null;
+  const checkoutGrandTotal =
+    calculatedDeliveryFee !== null ? cartSubtotal + calculatedDeliveryFee : cartSubtotal;
+
+  // Strict mandatory delivery fields validation
+  const cleanName = sanitizeText(customerName, 80);
+  const cleanPhone = sanitizePhone(customerPhone);
+  const cleanLandmark = sanitizeText(landmark, 160);
+
+  const missingDeliveryFields = useMemo(() => {
+    const missing: string[] = [];
+    if (cleanName.length < 2) missing.push(lang === 'hi' ? 'पूरा नाम' : 'Full Name');
+    if (!isValidIndianPhone(cleanPhone)) missing.push(lang === 'hi' ? '10-अंकीय मोबाइल नंबर' : '10-digit Phone');
+    if (!checkoutVillageId) missing.push(lang === 'hi' ? 'गाँव / क्षेत्र' : 'Village / Area');
+    if (cleanLandmark.length < 3) missing.push(lang === 'hi' ? 'पता / लैंडमार्क' : 'Address / Landmark');
+    if (!deliveryQuote) missing.push(lang === 'hi' ? 'लोकेशन दूरी' : 'Delivery Location');
+    return missing;
+  }, [cleanName, cleanPhone, checkoutVillageId, cleanLandmark, deliveryQuote, lang]);
+
+  const isDeliveryDetailsComplete = missingDeliveryFields.length === 0;
+
   const resolvedPaymentStatus: PaymentStatus = useMemo(() => {
     if (paymentMode === 'cod') return 'cod_pending';
-    if (upiMarkedPaid || upiRef.trim().length >= 6) return 'paid';
-    if (upiInitiated) return 'upi_initiated';
+    if (upiMarkedPaid || upiRef.trim().length >= 6 || upiInitiated) return 'upi_initiated';
     return 'pending';
   }, [paymentMode, upiMarkedPaid, upiRef, upiInitiated]);
 
-  const payeeName =
-    activeCafeStore.name.en === 'Asho Town Cafe'
-      ? 'ChahaChillum Cafe'
-      : activeCafeStore.name.en || DEFAULT_UPI_PAYEE;
-
-  const upiIntentUrl = useMemo(
+  const upiLinks = useMemo(
     () =>
-      buildUpiIntentUrl({
+      buildUpiAppDeepLinks({
         upiId: DEFAULT_UPI_ID,
-        payeeName,
-        amount: grandTotal,
-        note: `Asho Cafe - ${village.name.en}`,
+        payeeName: 'Asho',
+        amount: checkoutGrandTotal,
+        note: selectedVillageObj
+          ? `Asho Cafe - ${selectedVillageObj.name.en}`
+          : 'Asho Cafe Order',
       }),
-    [payeeName, grandTotal, village.name.en]
+    [checkoutGrandTotal, selectedVillageObj]
   );
+
+  const handleDetectGpsLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatusMsg('GPS is not supported on this device/browser. Please select your village.');
+      return;
+    }
+    setIsLocatingGps(true);
+    setGpsStatusMsg('');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setCustomerGpsCoords(coords);
+        if (!checkoutVillageId) {
+          const nearest = findNearestVillage(coords, locations);
+          if (nearest) {
+            setCheckoutVillageId(nearest.id);
+            selectVillage(nearest.id);
+          }
+        }
+        setGpsStatusMsg('Live GPS location detected for exact distance calculation.');
+        setIsLocatingGps(false);
+      },
+      (err) => {
+        setGpsStatusMsg(
+          err.code === 1
+            ? 'GPS permission denied. Select your village from the dropdown instead.'
+            : 'Unable to read GPS right now. Select your village from the dropdown.'
+        );
+        setIsLocatingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   if (cartItemsResolved.length === 0) {
     return (
@@ -167,13 +265,17 @@ export const CartCheckoutScreen: React.FC = () => {
   const finalizeOrder = async (dispatchViaWhatsApp: boolean) => {
     try {
       const placed: Order = await placeCartOrder({
-        customerName: sanitizeText(customerName, 80),
-        customerPhone: sanitizePhone(customerPhone),
-        villageId: selectedVillageId,
-        landmark: sanitizeText(landmark, 160),
-        paymentMode,
+        customerName: cleanName,
+        customerPhone: cleanPhone,
+        villageId: checkoutVillageId,
+        landmark: cleanLandmark,
+        paymentMode: isCodEnabledForUser ? paymentMode : 'upi',
         paymentStatus: resolvedPaymentStatus,
         upiRef: paymentMode === 'upi' ? sanitizeUpiRef(upiRef) || undefined : undefined,
+        customerLat: customerGpsCoords?.lat ?? null,
+        customerLng: customerGpsCoords?.lng ?? null,
+        distanceKm: deliveryQuote?.distanceKm ?? null,
+        freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
       });
 
       if (dispatchViaWhatsApp) {
@@ -192,7 +294,7 @@ export const CartCheckoutScreen: React.FC = () => {
   };
 
   const handleCheckout = async (dispatchViaWhatsApp: boolean) => {
-    if (isSubmittingOrder) return;
+    if (isSubmittingOrder || !isDeliveryDetailsComplete) return;
     if (!activeCafeStore.isOpen) {
       setError(
         lang === 'hi'
@@ -201,37 +303,22 @@ export const CartCheckoutScreen: React.FC = () => {
       );
       return;
     }
-    const cleanName = sanitizeText(customerName, 80);
-    const cleanPhone = sanitizePhone(customerPhone);
-    const cleanLandmark = sanitizeText(landmark, 160);
-
-    if (!cleanName) {
-      setError(lang === 'hi' ? 'कृपया अपना नाम लिखें।' : 'Please enter your name.');
-      return;
-    }
-    if (!isValidIndianPhone(cleanPhone)) {
-      setError(
-        lang === 'hi'
-          ? 'कृपया सही 10 अंकों का मोबाइल नंबर डालें।'
-          : 'Please enter a valid 10-digit mobile number.'
-      );
-      return;
-    }
-    if (!cleanLandmark) {
-      setError(
-        lang === 'hi'
-          ? 'कृपया मकान / गली या नज़दीकी पहचान लिखें।'
-          : 'Please enter your house / landmark address.'
-      );
-      return;
-    }
 
     const latestProfile = await checkCustomerDefaulter(cleanPhone);
-    if (latestProfile?.isDefaulter) {
-      setDefaulterProfile(latestProfile);
-      if (paymentMode === 'cod') {
+    if (latestProfile) {
+      setCheckedProfile(latestProfile);
+      const latestCodOk = Boolean(
+        authUser &&
+          !latestProfile.isDefaulter &&
+          (userProfile?.codEnabled || latestProfile.codEnabled)
+      );
+      if (paymentMode === 'cod' && !latestCodOk) {
         setPaymentMode('upi');
-        setError('COD disabled for this number due to past order issues; please pay via UPI.');
+        setError(
+          latestProfile.isDefaulter
+            ? 'COD disabled for this number due to past order issues; please pay via UPI.'
+            : 'Cash on Delivery is not enabled for this account; please pay via UPI.'
+        );
         return;
       }
     }
@@ -261,24 +348,21 @@ export const CartCheckoutScreen: React.FC = () => {
           </h1>
           <p className="text-[12px] text-[#6B7280]">{displayCafeName}</p>
         </div>
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2.5 py-1 rounded-full">
-          <Clock className="w-3 h-3" />
-          {village.etaRange}
-        </span>
+        {selectedVillageObj && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2.5 py-1 rounded-full">
+            <Clock className="w-3 h-3" />
+            {selectedVillageObj.etaRange}
+          </span>
+        )}
       </div>
 
-      {/* Single Clean White Card: Items + Bill Summary */}
+      {/* Items Card + Dynamic Distance-Based Bill Summary (NO public free-delivery threshold banner!) */}
       <section className="card-surface rounded-2xl overflow-hidden">
-        {/* Free delivery micro-strip */}
-        {amountForFreeDelivery > 0 ? (
-          <div className="px-4 py-2 bg-[#FFF7ED] border-b border-orange-100 text-[11px] font-medium text-[#9A3412]">
-            {lang === 'hi'
-              ? `₹${amountForFreeDelivery} का और सामान जोड़ें — डिलीवरी फ्री`
-              : `Add ₹${amountForFreeDelivery} more to unlock FREE delivery`}
-          </div>
-        ) : (
+        {deliveryQuote?.freeDeliveryApplied && (
           <div className="px-4 py-2 bg-[#F0FDF4] border-b border-green-100 text-[11px] font-semibold text-[#15803D]">
-            {lang === 'hi' ? 'फ्री डिलीवरी लागू हो गई है' : 'Free delivery applied to this order'}
+            {lang === 'hi'
+              ? 'एडमिन द्वारा फ्री डिलीवरी लागू है'
+              : 'Free delivery enabled by Admin for this order'}
           </div>
         )}
 
@@ -326,44 +410,81 @@ export const CartCheckoutScreen: React.FC = () => {
           ))}
         </div>
 
-        {/* Clean Bill Summary inside the same white card */}
+        {/* Dynamic Bill Summary: Fee shown ONLY after location/distance is determined */}
         <div className="px-4 py-3.5 bg-[#FAFBFD] border-t border-[#E8ECF0] space-y-2 text-[13px] tabular-nums">
           <div className="flex justify-between text-[#6B7280]">
             <span>{lang === 'hi' ? 'सामान का कुल दाम' : 'Item Total'}</span>
             <span className="font-medium text-[#111827]">₹{cartSubtotal}</span>
           </div>
-          <div className="flex justify-between text-[#6B7280]">
+
+          <div className="flex justify-between items-center gap-2 text-[#6B7280]">
             <span>
-              {lang === 'hi' ? 'डिलीवरी शुल्क' : 'Delivery Fee'} ({village.name[lang]})
+              {lang === 'hi' ? 'डिलीवरी शुल्क' : 'Delivery Fee'}
+              {deliveryQuote && (
+                <span className="text-[11px] text-[#6B7280] ml-1">
+                  ({deliveryQuote.distanceKm.toFixed(1)} km • ₹{appSettings.deliveryRatePerKm}/km)
+                </span>
+              )}
             </span>
-            <span
-              className={
-                deliveryFee === 0 ? 'font-semibold text-[#15803D]' : 'font-medium text-[#111827]'
-              }
-            >
-              {deliveryFee === 0 ? (lang === 'hi' ? 'फ्री' : 'FREE') : `₹${deliveryFee}`}
-            </span>
+            {deliveryQuote ? (
+              <span
+                className={
+                  deliveryQuote.deliveryFee === 0
+                    ? 'font-semibold text-[#15803D]'
+                    : 'font-medium text-[#111827]'
+                }
+              >
+                {deliveryQuote.deliveryFee === 0
+                  ? lang === 'hi'
+                    ? 'फ्री'
+                    : 'FREE'
+                  : `₹${deliveryQuote.deliveryFee}`}
+              </span>
+            ) : (
+              <span className="text-[11px] font-medium text-[#EA580C]">
+                {lang === 'hi' ? 'लोकेशन चुनें' : 'Select location below'}
+              </span>
+            )}
           </div>
+
           <div className="pt-2.5 border-t border-[#E8ECF0] flex justify-between text-[15px] font-bold text-[#111827]">
             <span>{lang === 'hi' ? 'कुल देय राशि' : 'To Pay'}</span>
-            <span>₹{grandTotal}</span>
+            <span>
+              {deliveryQuote ? `₹${checkoutGrandTotal}` : `₹${cartSubtotal} + Delivery`}
+            </span>
           </div>
         </div>
       </section>
 
-      {/* Delivery Details Card */}
+      {/* Mandatory Delivery Details Card */}
       <section className="card-surface rounded-2xl p-4 space-y-3.5">
-        <h2 className="font-heading text-[15px] font-bold text-[#111827]">
-          {lang === 'hi' ? 'डिलीवरी विवरण' : 'Delivery Details'}
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-heading text-[15px] font-bold text-[#111827]">
+              {lang === 'hi' ? 'डिलीवरी विवरण *' : 'Delivery Details *'}
+            </h2>
+            <p className="text-[11px] text-[#6B7280]">
+              {lang === 'hi'
+                ? 'ऑर्डर करने के लिए सभी जानकारी अनिवार्य है'
+                : 'All fields are required to calculate distance fee & place order'}
+            </p>
+          </div>
+          {isDeliveryDetailsComplete && (
+            <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2 py-0.5 rounded-full">
+              <Check className="w-3 h-3" />
+              Ready
+            </span>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-              {lang === 'hi' ? 'आपका नाम' : 'Full Name'}
+              {lang === 'hi' ? 'आपका नाम *' : 'Full Name *'}
             </label>
             <input
               type="text"
+              required
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder={lang === 'hi' ? 'सुनील शर्मा' : 'Sunil Sharma'}
@@ -374,7 +495,7 @@ export const CartCheckoutScreen: React.FC = () => {
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block text-[12px] font-medium text-[#6B7280]">
-                {lang === 'hi' ? 'मोबाइल नंबर' : 'Phone Number'}
+                {lang === 'hi' ? 'मोबाइल नंबर *' : 'Phone Number *'}
               </label>
               {isPhoneVerified(customerPhone) && (
                 <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#15803D]">
@@ -385,10 +506,12 @@ export const CartCheckoutScreen: React.FC = () => {
             </div>
             <input
               type="tel"
+              inputMode="numeric"
+              required
               maxLength={10}
               value={customerPhone}
               onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, ''))}
-              placeholder="10-digit number"
+              placeholder="10-digit mobile number"
               className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] tabular-nums focus:outline-none focus:border-[#EA580C]"
             />
           </div>
@@ -397,13 +520,21 @@ export const CartCheckoutScreen: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-              {lang === 'hi' ? 'गाँव / क्षेत्र' : 'Village / Area'}
+              {lang === 'hi' ? 'गाँव / क्षेत्र *' : 'Village / Area *'}
             </label>
             <select
-              value={selectedVillageId}
-              onChange={(e) => selectVillage(e.target.value)}
+              required
+              value={checkoutVillageId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setCheckoutVillageId(nextId);
+                if (nextId) selectVillage(nextId);
+              }}
               className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] font-medium text-[#111827] focus:outline-none focus:border-[#EA580C]"
             >
+              <option value="">
+                {lang === 'hi' ? '-- अपना गाँव चुनें --' : '-- Select Village / Area --'}
+              </option>
               {locations.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name[lang]} ({v.etaRange})
@@ -414,32 +545,93 @@ export const CartCheckoutScreen: React.FC = () => {
 
           <div>
             <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-              {lang === 'hi' ? 'घर / नज़दीकी पहचान' : 'Landmark / Address'}
+              {lang === 'hi' ? 'घर / नज़दीकी पहचान *' : 'Address / Landmark *'}
             </label>
             <input
               type="text"
+              required
               value={landmark}
               onChange={(e) => setLandmark(e.target.value)}
-              placeholder={lang === 'hi' ? 'मेन रोड, मंदिर के पास' : 'Near Mandir, Main Road'}
+              placeholder={lang === 'hi' ? 'मेन रोड, मंदिर के पास' : 'House no., Near Mandir, Road'}
               className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
             />
           </div>
         </div>
+
+        {/* Live GPS Location Button for Exact Haversine Distance */}
+        <div className="pt-1 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isLocatingGps}
+              onClick={handleDetectGpsLocation}
+              className="px-3 py-2 rounded-xl border border-[#E8ECF0] bg-[#F5F7FA] hover:bg-[#FFF7ED] hover:border-[#EA580C]/40 text-[#111827] text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60"
+            >
+              {isLocatingGps ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA580C]" />
+              ) : (
+                <Crosshair className="w-3.5 h-3.5 text-[#EA580C]" />
+              )}
+              <span>
+                {isLocatingGps
+                  ? 'Detecting GPS...'
+                  : customerGpsCoords
+                  ? 'Refresh Live GPS Location'
+                  : 'Use Live GPS for Exact Distance'}
+              </span>
+            </button>
+
+            {customerGpsCoords && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomerGpsCoords(null);
+                  setGpsStatusMsg('');
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1"
+              >
+                <X className="w-3 h-3" />
+                Clear GPS
+              </button>
+            )}
+          </div>
+
+          {deliveryQuote && (
+            <div className="rounded-xl bg-[#F0FDF4] border border-green-200 px-3 py-2 text-[11px] font-medium text-[#15803D] flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {deliveryQuote.distanceSource === 'gps' ? 'Live GPS Distance' : 'Village Distance'}:{' '}
+                  <strong>{deliveryQuote.distanceKm.toFixed(2)} km</strong> from {displayCafeName}
+                </span>
+              </span>
+              <span className="font-bold tabular-nums shrink-0">
+                {deliveryQuote.freeDeliveryApplied
+                  ? 'FREE'
+                  : `₹${deliveryQuote.deliveryFee}`}
+              </span>
+            </div>
+          )}
+
+          {gpsStatusMsg && (
+            <p className="text-[11px] text-[#6B7280]">{gpsStatusMsg}</p>
+          )}
+        </div>
       </section>
 
-      {/* Payment Method Radio Cards */}
+      {/* Payment Method Card (Admin-Controlled COD + Always-Visible UPI QR + Direct UPI App Buttons) */}
       <section className="card-surface rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-[15px] font-bold text-[#111827]">
             {lang === 'hi' ? 'भुगतान का तरीका' : 'Payment Method'}
           </h2>
-          {isCheckingDefaulter && (
-            <span className="text-[11px] text-[#6B7280]">Checking eligibility...</span>
+          {isCheckingEligibility && (
+            <span className="text-[11px] text-[#6B7280]">Checking account...</span>
           )}
         </div>
 
-        {/* Calm, clear Defaulter COD Block Alert */}
-        {isCodBlocked && (
+        {/* Defaulter warning */}
+        {isDefaulter && (
           <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 flex items-start gap-2.5 text-[#991B1B]">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
             <p className="text-[12px] leading-relaxed font-medium">
@@ -449,52 +641,47 @@ export const CartCheckoutScreen: React.FC = () => {
         )}
 
         <div className="space-y-2.5">
-          {/* COD Radio Card */}
-          <button
-            type="button"
-            disabled={isCodBlocked}
-            onClick={() => {
-              if (!isCodBlocked) setPaymentMode('cod');
-            }}
-            className={`w-full p-3.5 rounded-xl border text-left flex items-center justify-between gap-3 transition ${
-              isCodBlocked
-                ? 'border-[#E8ECF0] bg-[#F5F7FA] opacity-55 cursor-not-allowed'
-                : paymentMode === 'cod'
-                ? 'border-[#15803D] bg-[#F0FDF4]/60'
-                : 'border-[#E8ECF0] bg-white hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <span
-                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                  paymentMode === 'cod' && !isCodBlocked
-                    ? 'border-[#15803D]'
-                    : 'border-slate-300'
-                }`}
-              >
-                {paymentMode === 'cod' && !isCodBlocked && (
-                  <span className="w-2 h-2 rounded-full bg-[#15803D]" />
-                )}
-              </span>
-              <div>
-                <p className="text-[13px] font-semibold text-[#111827]">
-                  {lang === 'hi' ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)'}
-                </p>
-                <p className="text-[11px] text-[#6B7280]">
-                  {isCodBlocked
-                    ? 'Unavailable for this phone number'
-                    : lang === 'hi'
-                    ? 'सामान मिलने पर नकद दें'
-                    : 'Pay cash at your doorstep'}
-                </p>
+          {/* Show COD Option ONLY when Admin has explicitly enabled `cod_enabled = true` for the logged-in user */}
+          {isCodEnabledForUser && (
+            <button
+              type="button"
+              onClick={() => setPaymentMode('cod')}
+              className={`w-full p-3.5 rounded-xl border text-left flex items-center justify-between gap-3 transition ${
+                paymentMode === 'cod'
+                  ? 'border-[#15803D] bg-[#F0FDF4]/60'
+                  : 'border-[#E8ECF0] bg-white hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                    paymentMode === 'cod' ? 'border-[#15803D]' : 'border-slate-300'
+                  }`}
+                >
+                  {paymentMode === 'cod' && (
+                    <span className="w-2 h-2 rounded-full bg-[#15803D]" />
+                  )}
+                </span>
+                <div>
+                  <p className="text-[13px] font-semibold text-[#111827]">
+                    {lang === 'hi' ? 'कैश ऑन डिलीवरी (COD)' : 'Cash on Delivery (COD)'}
+                  </p>
+                  <p className="text-[11px] text-[#6B7280]">
+                    {lang === 'hi'
+                      ? 'एडमिन द्वारा स्वीकृत — डिलीवरी पर नकद दें'
+                      : 'Approved for your account • Pay cash at doorstep'}
+                  </p>
+                </div>
               </div>
-            </div>
-            <span className="text-[12px] font-semibold text-[#6B7280] tabular-nums">
-              ₹{grandTotal}
-            </span>
-          </button>
+              {deliveryQuote && (
+                <span className="text-[12px] font-semibold text-[#6B7280] tabular-nums">
+                  ₹{checkoutGrandTotal}
+                </span>
+              )}
+            </button>
+          )}
 
-          {/* UPI / QR Radio Card */}
+          {/* UPI / QR Payment Card */}
           <button
             type="button"
             onClick={() => setPaymentMode('upi')}
@@ -514,10 +701,12 @@ export const CartCheckoutScreen: React.FC = () => {
               </span>
               <div>
                 <p className="text-[13px] font-semibold text-[#111827]">
-                  {lang === 'hi' ? 'UPI / QR भुगतान' : 'UPI / QR'}
+                  {lang === 'hi' ? 'UPI / QR भुगतान' : 'UPI / QR Payment'}
                 </p>
                 <p className="text-[11px] text-[#6B7280]">
-                  {lang === 'hi' ? 'GPay, PhonePe या Paytm से भुगतान' : 'Pay instantly via GPay, PhonePe, Paytm'}
+                  {lang === 'hi'
+                    ? 'QR स्कैन करें या GPay, PhonePe, Paytm से सीधे भुगतान करें'
+                    : 'Scan QR or tap GPay, PhonePe, Paytm to pay directly'}
                 </p>
               </div>
             </div>
@@ -527,11 +716,31 @@ export const CartCheckoutScreen: React.FC = () => {
           </button>
         </div>
 
-        {/* Clean UPI Drawer */}
+        {/* Calm notice when COD is not enabled */}
+        {!isCodEnabledForUser && !isDefaulter && (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B7280] px-1">
+            <span>
+              {authUser
+                ? 'Cash on Delivery is disabled by default and available only for Admin-approved accounts.'
+                : 'Paying via UPI. Sign in if Admin has enabled Cash on Delivery for your account.'}
+            </span>
+            {!authUser && (
+              <button
+                type="button"
+                onClick={openAccountVerification}
+                className="shrink-0 font-semibold text-[#EA580C] hover:underline"
+              >
+                Sign In
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Always-Visible UPI QR Code + Direct UPI App Buttons */}
         {paymentMode === 'upi' && (
           <div className="mt-2 rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2 text-[12px]">
-              <span className="font-medium text-[#6B7280] truncate">{payeeName}</span>
+              <span className="font-semibold text-[#111827]">Asho UPI</span>
               <button
                 type="button"
                 onClick={async () => {
@@ -555,35 +764,66 @@ export const CartCheckoutScreen: React.FC = () => {
               </button>
             </div>
 
-            {mobileUser && (
-              <div className="space-y-2">
-                <a
-                  href={upiIntentUrl}
-                  onClick={() => setUpiInitiated(true)}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition"
-                >
-                  <Smartphone className="w-4 h-4" />
-                  <span>Pay ₹{grandTotal} via UPI App</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setShowQrOnMobile((s) => !s)}
-                  className="w-full py-1 text-[11px] font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center justify-center gap-1"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>{showQrOnMobile ? 'Hide QR Code' : 'Show QR Code'}</span>
-                </button>
-              </div>
-            )}
-
-            {(!mobileUser || showQrOnMobile) && (
-              <div className="bg-white rounded-xl border border-[#E8ECF0] p-3 flex flex-col items-center text-center space-y-2">
-                <QRCodeSVG value={upiIntentUrl} size={156} level="M" includeMargin />
+            {!deliveryQuote ? (
+              <div className="bg-white rounded-xl border border-dashed border-[#E8ECF0] p-4 text-center space-y-1">
                 <p className="text-[12px] font-semibold text-[#111827]">
-                  Scan to pay ₹{grandTotal} via any UPI app
+                  Select your village or tap Live GPS above
+                </p>
+                <p className="text-[11px] text-[#6B7280]">
+                  Your exact UPI QR code and direct UPI app payment links will appear once distance delivery fee is calculated.
                 </p>
               </div>
+            ) : (
+              <>
+                {/* Always-Visible UPI QR Code */}
+                <div className="bg-white rounded-xl border border-[#E8ECF0] p-3.5 flex flex-col items-center text-center space-y-2">
+                  <QRCodeSVG value={upiLinks.generic} size={164} level="M" includeMargin />
+                  <p className="text-[12px] font-semibold text-[#111827] tabular-nums">
+                    Scan QR to pay ₹{checkoutGrandTotal} to Asho
+                  </p>
+                </div>
+
+                {/* Direct "Pay via UPI App" Deep Link Buttons (Pre-filled Exact Amount) */}
+                <div className="space-y-2">
+                  <p className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wide text-center">
+                    Or Pay Directly via UPI App
+                  </p>
+
+                  <a
+                    href={upiLinks.generic}
+                    onClick={() => setUpiInitiated(true)}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition tabular-nums"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>Open UPI App • Pay ₹{checkoutGrandTotal}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <a
+                      href={upiLinks.gpay}
+                      onClick={() => setUpiInitiated(true)}
+                      className="py-2 px-2 rounded-xl bg-white hover:bg-[#F0FDF4] border border-[#E8ECF0] hover:border-[#15803D]/40 text-[#111827] text-[12px] font-semibold text-center transition"
+                    >
+                      GPay
+                    </a>
+                    <a
+                      href={upiLinks.phonepe}
+                      onClick={() => setUpiInitiated(true)}
+                      className="py-2 px-2 rounded-xl bg-white hover:bg-purple-50 border border-[#E8ECF0] hover:border-purple-300 text-[#111827] text-[12px] font-semibold text-center transition"
+                    >
+                      PhonePe
+                    </a>
+                    <a
+                      href={upiLinks.paytm}
+                      onClick={() => setUpiInitiated(true)}
+                      className="py-2 px-2 rounded-xl bg-white hover:bg-sky-50 border border-[#E8ECF0] hover:border-sky-300 text-[#111827] text-[12px] font-semibold text-center transition"
+                    >
+                      Paytm
+                    </a>
+                  </div>
+                </div>
+              </>
             )}
 
             <div className="bg-white rounded-xl border border-[#E8ECF0] p-3 space-y-2">
@@ -600,10 +840,18 @@ export const CartCheckoutScreen: React.FC = () => {
                 type="text"
                 value={upiRef}
                 onChange={(e) => setUpiRef(e.target.value)}
-                placeholder="UPI Ref / UTR number (optional)"
+                placeholder="UPI Ref / UTR number (optional for fast verification)"
                 className="w-full rounded-lg border border-[#E8ECF0] px-2.5 py-1.5 text-[12px] focus:outline-none focus:border-[#EA580C]"
               />
             </div>
+          </div>
+        )}
+
+        {/* Missing mandatory fields hint */}
+        {!isDeliveryDetailsComplete && (
+          <div className="rounded-xl bg-[#FFF7ED] border border-orange-200 px-3 py-2 text-[11px] font-medium text-[#9A3412]">
+            {lang === 'hi' ? 'कृपया पहले भरें: ' : 'Complete required delivery details to continue: '}
+            <span className="font-semibold">{missingDeliveryFields.join(', ')}</span>
           </div>
         )}
 
@@ -613,26 +861,30 @@ export const CartCheckoutScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Primary & Secondary CTAs */}
+        {/* Primary & Secondary CTAs (Strictly Disabled Until All Delivery Fields Are Valid) */}
         <div className="space-y-2 pt-1">
           <button
             type="button"
-            disabled={isSubmittingOrder || !activeCafeStore.isOpen}
+            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || !activeCafeStore.isOpen}
             onClick={() => void handleCheckout(false)}
-            className="w-full py-3.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-55 text-white font-semibold text-[14px] tabular-nums transition"
+            className="w-full py-3.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-[14px] tabular-nums transition"
           >
             {isSubmittingOrder
               ? lang === 'hi'
                 ? 'ऑर्डर भेजा जा रहा है...'
                 : 'Placing Order...'
-              : `${lang === 'hi' ? 'ऑर्डर कन्फर्म करें' : 'Place Order'} • ₹${grandTotal}`}
+              : deliveryQuote
+              ? `${lang === 'hi' ? 'ऑर्डर कन्फर्म करें' : 'Place Order'} • ₹${checkoutGrandTotal}`
+              : lang === 'hi'
+              ? 'ऑर्डर करने के लिए पता भरें'
+              : 'Enter Delivery Details to Place Order'}
           </button>
 
           <button
             type="button"
-            disabled={isSubmittingOrder || !activeCafeStore.isOpen}
+            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || !activeCafeStore.isOpen}
             onClick={() => void handleCheckout(true)}
-            className="w-full py-2.5 rounded-xl bg-white hover:bg-[#F5F7FA] border border-[#E8ECF0] disabled:opacity-55 text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-2 transition"
+            className="w-full py-2.5 rounded-xl bg-white hover:bg-[#F5F7FA] border border-[#E8ECF0] disabled:opacity-45 disabled:cursor-not-allowed text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-2 transition"
           >
             <MessageCircle className="w-4 h-4 text-[#15803D]" />
             <span>

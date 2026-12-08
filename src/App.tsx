@@ -13,6 +13,7 @@ import { HomeScreen } from './screens/HomeScreen';
 import { CafeMenuScreen } from './screens/CafeMenuScreen';
 import { CartCheckoutScreen } from './screens/CartCheckoutScreen';
 import { AccountScreen } from './screens/AccountScreen';
+import { PartnerRegisterScreen } from './screens/PartnerRegisterScreen';
 import { ShopPanelScreen } from './screens/ShopPanelScreen';
 import { DeliveryPanelScreen } from './screens/DeliveryPanelScreen';
 import { AdminScreen } from './screens/AdminScreen';
@@ -54,6 +55,7 @@ const AppShell: React.FC = () => {
             <Route path="/categories" element={<Navigate to="/menu" replace />} />
             <Route path="/cart" element={<CartCheckoutScreen />} />
             <Route path="/account" element={<AccountScreen />} />
+            <Route path="/register" element={<PartnerRegisterScreen />} />
             <Route path="/orders" element={<Navigate to="/account" replace />} />
 
             {/* Database-Verified RBAC Protected Routes */}

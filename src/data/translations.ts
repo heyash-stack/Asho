@@ -73,10 +73,6 @@ export const UI_TEXT = {
   itemsSubtotal: { en: 'Items Subtotal', hi: 'सामान का कुल दाम' },
   deliveryCharge: { en: 'Delivery Charge', hi: 'डिलीवरी शुल्क' },
   free: { en: 'FREE', hi: 'फ्री' },
-  freeDeliveryHint: {
-    en: 'Add ₹{amount} more for FREE delivery',
-    hi: '₹{amount} का और सामान जोड़ें — डिलीवरी फ्री!',
-  },
   grandTotal: { en: 'Grand Total', hi: 'कुल देय राशि' },
   deliveryDetails: { en: 'Delivery Details', hi: 'डिलीवरी का पता व जानकारी' },
   fullName: { en: 'Your Name', hi: 'आपका नाम' },

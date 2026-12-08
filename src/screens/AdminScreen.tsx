@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bike,
   Camera,
+  CheckCircle2,
   ClipboardList,
   Coffee,
   Eye,
@@ -14,14 +15,17 @@ import {
   Phone,
   Plus,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   Star,
   Store as StoreIcon,
   Trash2,
+  Truck,
+  UserCheck,
+  Users,
   Volume2,
   VolumeX,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
@@ -55,7 +59,10 @@ export const AdminScreen: React.FC = () => {
     orders,
     deliveryPartners,
     customers,
+    userProfiles,
+    partnerRegistrations,
     customerRatings,
+    appSettings,
     latestIncomingOrder,
     dismissIncomingOrder,
     getCustomerByPhone,
@@ -64,6 +71,7 @@ export const AdminScreen: React.FC = () => {
     assignOrderStore,
     updateOrderPaymentStatus,
     refreshOrdersFromSupabase,
+    refreshAdminData,
     setActiveTrackerOrderId,
     toggleStoreOpen,
     saveStore,
@@ -73,13 +81,17 @@ export const AdminScreen: React.FC = () => {
     saveDeliveryPartner,
     deleteDeliveryPartner,
     toggleCustomerDefaulter,
+    toggleGlobalFreeDelivery,
+    updateUserPrivileges,
+    reviewPartnerRegistration,
     catalogSource,
     authUser,
     signOutAuth,
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<'orders' | 'stores' | 'delivery' | 'defaulters'>('orders');
+  const [tab, setTab] = useState<'orders' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
+  const [regFilter, setRegFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [villageFilter, setVillageFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
@@ -128,16 +140,21 @@ export const AdminScreen: React.FC = () => {
     });
   }, [orders, villageFilter, statusFilter]);
 
-  const defaultersCount = useMemo(
-    () => customers.filter((c) => c.isDefaulter).length,
-    [customers]
+  const pendingRegsCount = useMemo(
+    () => partnerRegistrations.filter((r) => r.status === 'pending').length,
+    [partnerRegistrations]
   );
+
+  const filteredRegistrations = useMemo(() => {
+    if (regFilter === 'all') return partnerRegistrations;
+    return partnerRegistrations.filter((r) => r.status === regFilter);
+  }, [partnerRegistrations, regFilter]);
 
   const handleSaveStoreForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = sanitizeText(storeDraft.name, 80);
     if (!cleanName) return;
-    const cleanPhone = sanitizePhone(storeDraft.phone) || '9000000301';
+    const cleanPhone = sanitizePhone(storeDraft.phone) || '7037313650';
     const cleanAddr = sanitizeText(storeDraft.address, 160) || 'Main Market, Awala Kot';
     const slug = cleanName
       .toLowerCase()
@@ -299,7 +316,25 @@ export const AdminScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Admin-Only Global Free Delivery Toggle */}
+            <button
+              type="button"
+              onClick={() => void toggleGlobalFreeDelivery(!appSettings.freeDeliveryEnabled)}
+              className={`px-3 py-1.5 rounded-full border text-[12px] font-semibold inline-flex items-center gap-1.5 transition ${
+                appSettings.freeDeliveryEnabled
+                  ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
+                  : 'bg-[#F5F7FA] text-[#6B7280] border-[#E8ECF0] hover:text-[#111827]'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>
+                {appSettings.freeDeliveryEnabled
+                  ? 'Free Delivery: ON'
+                  : `Delivery: ₹${appSettings.deliveryRatePerKm}/km`}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -335,14 +370,25 @@ export const AdminScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Clean Responsive Navigation Tabs */}
+        {/* 5 Clean Responsive Navigation Tabs */}
         <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'orders', label: 'Orders', icon: ClipboardList, count: orders.length },
               { id: 'stores', label: 'Cafe & Menu', icon: Coffee, count: stores.length },
               { id: 'delivery', label: 'Delivery Boys', icon: Bike, count: deliveryPartners.length },
-              { id: 'defaulters', label: 'Defaulters', icon: ShieldAlert, count: defaultersCount },
+              {
+                id: 'users',
+                label: 'Users & COD',
+                icon: Users,
+                count: userProfiles.length + customers.length,
+              },
+              {
+                id: 'approvals',
+                label: 'Partner Approvals',
+                icon: UserCheck,
+                count: pendingRegsCount,
+              },
             ] as const
           ).map((tItem) => {
             const Icon = tItem.icon;
@@ -999,120 +1045,434 @@ export const AdminScreen: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== TAB 4: DEFAULTERS / CUSTOMERS ==================== */}
-        {tab === 'defaulters' && (
-          <div className="space-y-4">
-            <form
-              onSubmit={(e) => void handleManualFlagDefaulter(e)}
-              className="card-surface rounded-2xl p-4 space-y-3 max-w-xl"
-            >
-              <h2 className="font-heading text-[14px] font-bold text-[#111827] flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
-                Flag Customer Number as Defaulter (Disables COD)
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input
-                  required
-                  type="tel"
-                  maxLength={10}
-                  value={flagPhone}
-                  onChange={(e) => setFlagPhone(e.target.value.replace(/\D/g, ''))}
-                  placeholder="10-Digit Phone *"
-                  className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
-                />
-                <input
-                  value={flagName}
-                  onChange={(e) => setFlagName(e.target.value)}
-                  placeholder="Customer Name"
-                  className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
-                />
-                <input
-                  value={flagReason}
-                  onChange={(e) => setFlagReason(e.target.value)}
-                  placeholder="Reason (e.g., Refused COD)"
-                  className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
-                />
+        {/* ==================== TAB 4: USERS, COD & FREE DELIVERY CONTROLS ==================== */}
+        {tab === 'users' && (
+          <div className="space-y-6">
+            {/* Global Admin Free Delivery Control Card */}
+            <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-[#EA580C]" />
+                  Global Free Delivery Control
+                </h2>
+                <p className="text-[12px] text-[#6B7280] mt-0.5">
+                  Public free-delivery thresholds are disabled. Default delivery fee is ₹
+                  {appSettings.deliveryRatePerKm}/km (Haversine distance). Turn ON to waive delivery
+                  fees for all orders.
+                </p>
               </div>
               <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-[13px] font-semibold"
+                type="button"
+                role="switch"
+                aria-checked={appSettings.freeDeliveryEnabled}
+                onClick={() => void toggleGlobalFreeDelivery(!appSettings.freeDeliveryEnabled)}
+                className={`px-4 py-2 rounded-xl text-[12px] font-semibold transition ${
+                  appSettings.freeDeliveryEnabled
+                    ? 'bg-[#15803D] text-white'
+                    : 'bg-[#F5F7FA] border border-[#E8ECF0] text-[#111827]'
+                }`}
               >
-                Flag Number
+                {appSettings.freeDeliveryEnabled ? 'Free Delivery: ENABLED' : 'Free Delivery: OFF'}
               </button>
-            </form>
+            </div>
 
-            {customers.length === 0 ? (
-              <div className="card-surface rounded-2xl p-8 text-center text-[13px] text-[#6B7280]">
-                No customer records yet.
+            {/* Registered Auth Users (`public.user_profiles`) — Per-User COD & Free Delivery Toggles */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-heading text-[15px] font-bold text-[#111827]">
+                  Registered Users ({userProfiles.length}) — Per-User COD Control
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void refreshAdminData()}
+                  className="px-3 py-1.5 rounded-xl border border-[#E8ECF0] bg-white text-[12px] font-semibold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh
+                </button>
+              </div>
+
+              {userProfiles.length === 0 ? (
+                <div className="card-surface rounded-2xl p-6 text-center text-[13px] text-[#6B7280]">
+                  No registered user profiles loaded yet. Users appear here once they sign up via Supabase Auth.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {userProfiles.map((u) => (
+                    <div key={u.id} className="card-surface rounded-2xl p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-heading text-[13px] font-bold text-[#111827] truncate">
+                            {u.email || u.phone || u.id.slice(0, 12)}
+                          </p>
+                          {u.phone && (
+                            <p className="text-[12px] text-[#6B7280] tabular-nums">{u.phone}</p>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#F5F7FA] text-[#111827] border border-[#E8ECF0]">
+                          {u.role.replace('_', ' ')}
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#E8ECF0] space-y-2">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="font-medium text-[#111827]">
+                            Cash on Delivery (COD)
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={u.codEnabled}
+                            onClick={() =>
+                              void updateUserPrivileges({
+                                userId: u.id,
+                                phone: u.phone,
+                                codEnabled: !u.codEnabled,
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                              u.codEnabled
+                                ? 'bg-[#15803D] text-white'
+                                : 'bg-[#F5F7FA] text-[#6B7280] border border-[#E8ECF0]'
+                            }`}
+                          >
+                            {u.codEnabled ? 'COD ON' : 'COD OFF'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="font-medium text-[#111827]">User Free Delivery</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={u.freeDeliveryEnabled}
+                            onClick={() =>
+                              void updateUserPrivileges({
+                                userId: u.id,
+                                phone: u.phone,
+                                freeDeliveryEnabled: !u.freeDeliveryEnabled,
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                              u.freeDeliveryEnabled
+                                ? 'bg-[#EA580C] text-white'
+                                : 'bg-[#F5F7FA] text-[#6B7280] border border-[#E8ECF0]'
+                            }`}
+                          >
+                            {u.freeDeliveryEnabled ? 'FREE ON' : '₹10/km'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Customers & Defaulter Protection Section */}
+            <div className="space-y-3 pt-4 border-t border-[#E8ECF0]">
+              <form
+                onSubmit={(e) => void handleManualFlagDefaulter(e)}
+                className="card-surface rounded-2xl p-4 space-y-3 max-w-xl"
+              >
+                <h2 className="font-heading text-[14px] font-bold text-[#111827] flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-[#DC2626]" />
+                  Flag Customer Number as Defaulter (Blocks COD)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    required
+                    type="tel"
+                    maxLength={10}
+                    value={flagPhone}
+                    onChange={(e) => setFlagPhone(e.target.value.replace(/\D/g, ''))}
+                    placeholder="10-Digit Phone *"
+                    className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
+                  />
+                  <input
+                    value={flagName}
+                    onChange={(e) => setFlagName(e.target.value)}
+                    placeholder="Customer Name"
+                    className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
+                  />
+                  <input
+                    value={flagReason}
+                    onChange={(e) => setFlagReason(e.target.value)}
+                    placeholder="Reason (e.g., Refused COD)"
+                    className="rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-[13px] font-semibold"
+                >
+                  Flag Number
+                </button>
+              </form>
+
+              <h3 className="font-heading text-[15px] font-bold text-[#111827]">
+                Customers ({customers.length}) — COD, Free Delivery & Defaulter Status
+              </h3>
+
+              {customers.length === 0 ? (
+                <div className="card-surface rounded-2xl p-8 text-center text-[13px] text-[#6B7280]">
+                  No customer records yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {customers.map((c) => {
+                    const recent = customerRatings
+                      .filter((r) => r.customerPhone === c.phone)
+                      .slice(0, 2);
+
+                    return (
+                      <div
+                        key={c.phone}
+                        className={`card-surface rounded-2xl p-4 space-y-2.5 ${
+                          c.isDefaulter ? 'border-[#FECACA] bg-[#FEF2F2]/30' : ''
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-heading text-[14px] font-bold text-[#111827]">
+                                {c.name || 'Customer'}
+                              </span>
+                              {c.isDefaulter && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
+                                  DEFAULTER
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[12px] text-[#6B7280] mt-0.5 tabular-nums">
+                              {c.phone} • ★ {c.avgRating.toFixed(1)} ({c.totalRatings})
+                            </p>
+                            {c.defaulterReason && (
+                              <p className="text-[11px] font-medium text-[#991B1B] mt-1">
+                                Reason: {c.defaulterReason}
+                              </p>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void toggleCustomerDefaulter(
+                                c.phone,
+                                c.name || 'Customer',
+                                !c.isDefaulter,
+                                c.defaulterReason || 'Flagged by Admin'
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${
+                              c.isDefaulter
+                                ? 'bg-[#15803D] text-white'
+                                : 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]'
+                            }`}
+                          >
+                            {c.isDefaulter ? 'Unflag' : 'Flag'}
+                          </button>
+                        </div>
+
+                        {/* Per-Customer COD & Free Delivery Toggles */}
+                        <div className="pt-2 border-t border-[#E8ECF0] flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={c.isDefaulter}
+                            onClick={() =>
+                              void updateUserPrivileges({
+                                phone: c.phone,
+                                name: c.name,
+                                codEnabled: !c.codEnabled,
+                              })
+                            }
+                            className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition disabled:opacity-45 ${
+                              c.codEnabled && !c.isDefaulter
+                                ? 'bg-[#15803D] text-white'
+                                : 'bg-[#F5F7FA] text-[#6B7280] border border-[#E8ECF0]'
+                            }`}
+                          >
+                            {c.codEnabled && !c.isDefaulter ? 'COD: ON' : 'COD: OFF'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateUserPrivileges({
+                                phone: c.phone,
+                                name: c.name,
+                                freeDeliveryEnabled: !c.freeDeliveryEnabled,
+                              })
+                            }
+                            className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition ${
+                              c.freeDeliveryEnabled
+                                ? 'bg-[#EA580C] text-white'
+                                : 'bg-[#F5F7FA] text-[#6B7280] border border-[#E8ECF0]'
+                            }`}
+                          >
+                            {c.freeDeliveryEnabled ? 'Free Del: ON' : 'Fee: ₹10/km'}
+                          </button>
+                        </div>
+
+                        {recent.length > 0 && (
+                          <div className="pt-2 border-t border-[#E8ECF0] space-y-1">
+                            {recent.map((r) => (
+                              <p key={r.id} className="text-[11px] text-[#6B7280]">
+                                ★{r.rating} ({r.orderId}): {r.reason}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 5: PARTNER REGISTRATIONS APPROVAL ==================== */}
+        {tab === 'approvals' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {(['pending', 'approved', 'rejected', 'all'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setRegFilter(f)}
+                    className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border capitalize transition ${
+                      regFilter === f
+                        ? 'bg-[#EA580C] text-white border-[#EA580C]'
+                        : 'bg-white text-[#6B7280] border-[#E8ECF0] hover:text-[#111827]'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshAdminData()}
+                className="px-3 py-1.5 rounded-full border border-[#E8ECF0] bg-white text-[12px] font-semibold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Refresh
+              </button>
+            </div>
+
+            {filteredRegistrations.length === 0 ? (
+              <div className="card-surface rounded-2xl p-10 text-center text-[13px] text-[#6B7280]">
+                No {regFilter === 'all' ? '' : regFilter} partner registrations found. New applicants from{' '}
+                <Link to="/register" className="font-semibold text-[#EA580C] hover:underline">
+                  /register
+                </Link>{' '}
+                appear here for approval.
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {customers.map((c) => {
-                  const recent = customerRatings
-                    .filter((r) => r.customerPhone === c.phone)
-                    .slice(0, 2);
-
-                  return (
-                    <div
-                      key={c.phone}
-                      className={`card-surface rounded-2xl p-4 space-y-2 ${
-                        c.isDefaulter ? 'border-[#FECACA] bg-[#FEF2F2]/30' : ''
-                      }`}
-                    >
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredRegistrations.map((reg) => (
+                  <div
+                    key={reg.id}
+                    className="card-surface rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-heading text-[14px] font-bold text-[#111827]">
-                              {c.name || 'Customer'}
+                            <span
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                reg.partnerType === 'shop_owner'
+                                  ? 'bg-[#FFF7ED] text-[#C2410C]'
+                                  : 'bg-[#F0FDF4] text-[#15803D]'
+                              }`}
+                            >
+                              {reg.partnerType === 'shop_owner' ? 'Cafe Owner' : 'Delivery Partner'}
                             </span>
-                            {c.isDefaulter && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA]">
-                                DEFAULTER
-                              </span>
-                            )}
+                            <span
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                reg.status === 'approved'
+                                  ? 'bg-[#F0FDF4] text-[#15803D]'
+                                  : reg.status === 'rejected'
+                                  ? 'bg-[#FEF2F2] text-[#991B1B]'
+                                  : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {reg.status}
+                            </span>
                           </div>
-                          <p className="text-[12px] text-[#6B7280] mt-0.5 tabular-nums">
-                            {c.phone} • ★ {c.avgRating.toFixed(1)} ({c.totalRatings})
-                          </p>
-                          {c.defaulterReason && (
-                            <p className="text-[11px] font-medium text-[#991B1B] mt-1">
-                              Reason: {c.defaulterReason}
-                            </p>
-                          )}
+                          <h3 className="font-heading text-[15px] font-bold text-[#111827] mt-1">
+                            {reg.fullName}
+                          </h3>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void toggleCustomerDefaulter(
-                              c.phone,
-                              c.name || 'Customer',
-                              !c.isDefaulter,
-                              c.defaulterReason || 'Flagged by Admin'
-                            )
-                          }
-                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 ${
-                            c.isDefaulter
-                              ? 'bg-[#15803D] text-white'
-                              : 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]'
-                          }`}
+                        <a
+                          href={`tel:${reg.phone}`}
+                          className="shrink-0 px-2.5 py-1 rounded-lg bg-[#F0FDF4] border border-green-200 text-[#15803D] text-[11px] font-semibold inline-flex items-center gap-1"
                         >
-                          {c.isDefaulter ? 'Unflag' : 'Flag'}
-                        </button>
+                          <Phone className="w-3 h-3" />
+                          {reg.phone}
+                        </a>
                       </div>
 
-                      {recent.length > 0 && (
-                        <div className="pt-2 border-t border-[#E8ECF0] space-y-1">
-                          {recent.map((r) => (
-                            <p key={r.id} className="text-[11px] text-[#6B7280]">
-                              ★{r.rating} ({r.orderId}): {r.reason}
+                      <div className="bg-[#F5F7FA] rounded-xl p-3 text-[12px] space-y-1 text-[#111827]">
+                        {reg.email && (
+                          <p className="text-[#6B7280] truncate">
+                            Email: <span className="text-[#111827] font-medium">{reg.email}</span>
+                          </p>
+                        )}
+                        {reg.partnerType === 'shop_owner' ? (
+                          <>
+                            <p>
+                              <strong>Cafe:</strong> {reg.cafeName || '—'}
                             </p>
-                          ))}
-                        </div>
-                      )}
+                            <p className="text-[#6B7280]">
+                              <strong>Address:</strong> {reg.cafeAddress || '—'}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p>
+                              <strong>Vehicle:</strong> {reg.vehicleType || '—'}
+                            </p>
+                            <p>
+                              <strong>Reg. No:</strong>{' '}
+                              <span className="font-mono font-semibold">
+                                {reg.vehicleNumber || '—'}
+                              </span>
+                            </p>
+                          </>
+                        )}
+                        {reg.notes && (
+                          <p className="text-[#6B7280] pt-1 border-t border-[#E8ECF0]">
+                            Notes: {reg.notes}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  );
-                })}
+
+                    {reg.status === 'pending' && (
+                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E8ECF0]">
+                        <button
+                          type="button"
+                          onClick={() => void reviewPartnerRegistration(reg.id, 'approved')}
+                          className="py-2 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void reviewPartnerRegistration(reg.id, 'rejected')}
+                          className="py-2 px-3 rounded-xl bg-[#FEF2F2] hover:bg-red-100 border border-[#FECACA] text-[#991B1B] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

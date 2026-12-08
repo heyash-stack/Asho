@@ -208,8 +208,8 @@ export const HomeScreen: React.FC = () => {
             </div>
             <p className="text-[11px] text-[#6B7280] mt-1">
               {lang === 'hi'
-                ? `₹${currentVillage.freeDeliveryAbove} से ऊपर फ्री डिलीवरी • डिलीवरी ₹${currentVillage.deliveryFee}`
-                : `Free delivery above ₹${currentVillage.freeDeliveryAbove} • ₹${currentVillage.deliveryFee} delivery fee`}
+                ? 'दूरी के अनुसार डिलीवरी शुल्क (₹10/किमी) • चेकआउट पर गणना'
+                : 'Distance-based delivery (₹10/km) • Calculated at checkout'}
             </p>
           </div>
 

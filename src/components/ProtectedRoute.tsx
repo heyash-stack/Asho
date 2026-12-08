@@ -76,6 +76,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
             <ShieldCheck className="w-4 h-4" />
             Sign In with Supabase Auth
           </button>
+
+          <Link
+            to="/register"
+            className="block text-center text-[12px] font-semibold text-[#EA580C] hover:underline"
+          >
+            New Cafe Owner or Delivery Partner? Apply for access →
+          </Link>
         </div>
       </div>
     );
@@ -121,6 +128,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               Switch
             </button>
           </div>
+
+          <Link
+            to="/register"
+            className="block text-center text-[12px] font-semibold text-[#EA580C] hover:underline pt-1"
+          >
+            Apply as Cafe Owner or Delivery Partner (Pending Admin Approval) →
+          </Link>
         </div>
       </div>
     );

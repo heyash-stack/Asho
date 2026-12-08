@@ -2,6 +2,11 @@ export type Language = 'en' | 'hi';
 
 export type UserRole = 'customer' | 'shop_owner' | 'delivery_partner' | 'admin';
 
+export interface Coordinates {
+  lat: number;
+  lng: number;
+}
+
 export interface UserProfile {
   id: string;
   email?: string | null;
@@ -9,6 +14,38 @@ export interface UserProfile {
   role: UserRole;
   storeId?: string | null;
   deliveryPartnerId?: string | null;
+  codEnabled: boolean;
+  freeDeliveryEnabled: boolean;
+  createdAt?: string;
+}
+
+export interface AppSettings {
+  freeDeliveryEnabled: boolean;
+  deliveryRatePerKm: number;
+  minDeliveryFee: number;
+  cafeLat: number;
+  cafeLng: number;
+}
+
+export type PartnerRegistrationType = 'shop_owner' | 'delivery_partner';
+export type PartnerRegistrationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PartnerRegistration {
+  id: string;
+  userId?: string | null;
+  partnerType: PartnerRegistrationType;
+  fullName: string;
+  phone: string;
+  email?: string | null;
+  cafeName?: string | null;
+  cafeAddress?: string | null;
+  vehicleType?: string | null;
+  vehicleNumber?: string | null;
+  notes?: string | null;
+  status: PartnerRegistrationStatus;
+  adminNote?: string | null;
+  createdAt: string;
+  reviewedAt?: string | null;
 }
 
 export type CategoryId = 'kirana' | 'medicines' | 'food' | 'fashion';
@@ -42,6 +79,9 @@ export interface Village {
   etaRange: string;
   deliveryFee: number;
   freeDeliveryAbove: number;
+  latitude?: number;
+  longitude?: number;
+  distanceKm?: number;
   hubName: BilingualText;
   mappedStores: Record<CategoryId, string>;
   defaultRider: {
@@ -64,6 +104,8 @@ export interface Store {
   reviewsCount: number;
   etaMins: string;
   distanceByVillage: Record<string, string>;
+  latitude?: number;
+  longitude?: number;
   isOpen: boolean;
   verified: boolean;
   badge?: BilingualText;
@@ -103,6 +145,8 @@ export interface CustomerProfile {
   totalRatings: number;
   isDefaulter: boolean;
   defaulterReason?: string | null;
+  codEnabled: boolean;
+  freeDeliveryEnabled: boolean;
   updatedAt?: string;
 }
 
@@ -154,6 +198,10 @@ export interface Order {
   items: OrderItemSnapshot[];
   subtotal: number;
   deliveryFee: number;
+  distanceKm?: number | null;
+  customerLat?: number | null;
+  customerLng?: number | null;
+  freeDeliveryApplied?: boolean;
   total: number;
   etaRange: string;
   rider?: {

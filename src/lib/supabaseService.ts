@@ -1,11 +1,15 @@
 import { supabase } from './supabase';
 import {
+  AppSettings,
   CategoryId,
   CustomerProfile,
   CustomerRating,
   DeliveryPartner,
   Order,
   OrderStatus,
+  PartnerRegistration,
+  PartnerRegistrationStatus,
+  PartnerRegistrationType,
   PaymentMode,
   PaymentStatus,
   Product,
@@ -15,6 +19,8 @@ import {
   Village,
 } from '../types';
 import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
+import { LOCATIONS as STATIC_LOCATIONS } from '../data/locations';
+import { CAFE_FIXED_COORDS } from '../utils/distance';
 import {
   sanitizePhone,
   sanitizeRating,
@@ -39,6 +45,8 @@ interface DbStoreRow {
   reviews_count: number;
   eta_mins: string;
   distance_by_village: Record<string, string> | null;
+  latitude?: number | null;
+  longitude?: number | null;
   is_open: boolean;
   verified: boolean;
   badge_en: string | null;
@@ -55,6 +63,9 @@ interface DbLocationRow {
   eta_range: string;
   delivery_fee: number;
   free_delivery_above: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  distance_km?: number | string | null;
   hub_name_en: string;
   hub_name_hi: string;
   mapped_stores: Record<CategoryId, string>;
@@ -104,7 +115,48 @@ interface DbCustomerRow {
   total_ratings: number;
   is_defaulter: boolean;
   defaulter_reason: string | null;
+  cod_enabled?: boolean | null;
+  free_delivery_enabled?: boolean | null;
   updated_at?: string;
+}
+
+interface DbAppSettingsRow {
+  id: string;
+  free_delivery_enabled: boolean;
+  delivery_rate_per_km: number;
+  min_delivery_fee: number;
+  cafe_latitude: number;
+  cafe_longitude: number;
+}
+
+interface DbUserProfileRow {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  role: UserRole;
+  store_id?: string | null;
+  delivery_partner_id?: string | null;
+  cod_enabled?: boolean | null;
+  free_delivery_enabled?: boolean | null;
+  created_at?: string;
+}
+
+interface DbPartnerRegistrationRow {
+  id: string;
+  user_id?: string | null;
+  partner_type: PartnerRegistrationType;
+  full_name: string;
+  phone: string;
+  email?: string | null;
+  cafe_name?: string | null;
+  cafe_address?: string | null;
+  vehicle_type?: string | null;
+  vehicle_number?: string | null;
+  notes?: string | null;
+  status: PartnerRegistrationStatus;
+  admin_note?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
 }
 
 interface DbCustomerRatingRow {
@@ -151,6 +203,10 @@ export interface DbOrderRow {
   stage_timestamps?: Partial<Record<OrderStatus, string>> | null;
   subtotal: number;
   delivery_fee: number;
+  distance_km?: number | string | null;
+  customer_lat?: number | null;
+  customer_lng?: number | null;
+  free_delivery_applied?: boolean | null;
   total: number;
   eta_range: string;
   rider?: { id?: string; name?: string; phone?: string } | null;
@@ -182,6 +238,8 @@ function mapStoreRow(row: DbStoreRow): Store {
     reviewsCount: row.reviews_count ?? 0,
     etaMins: row.eta_mins ?? '20 mins',
     distanceByVillage: row.distance_by_village ?? {},
+    latitude: row.latitude ?? CAFE_FIXED_COORDS.lat,
+    longitude: row.longitude ?? CAFE_FIXED_COORDS.lng,
     isOpen: row.is_open !== false,
     verified: row.verified !== false,
     ...(row.badge_en && row.badge_hi
@@ -191,6 +249,7 @@ function mapStoreRow(row: DbStoreRow): Store {
 }
 
 function mapLocationRow(row: DbLocationRow): Village {
+  const fallback = STATIC_LOCATIONS.find((l) => l.id === row.id);
   return {
     id: row.id,
     name: { en: row.name_en, hi: row.name_hi },
@@ -199,6 +258,10 @@ function mapLocationRow(row: DbLocationRow): Village {
     etaRange: row.eta_range,
     deliveryFee: row.delivery_fee,
     freeDeliveryAbove: row.free_delivery_above,
+    latitude: row.latitude ?? fallback?.latitude,
+    longitude: row.longitude ?? fallback?.longitude,
+    distanceKm:
+      row.distance_km != null ? Number(row.distance_km) : fallback?.distanceKm,
     hubName: { en: row.hub_name_en, hi: row.hub_name_hi },
     mappedStores: row.mapped_stores,
     defaultRider: row.default_rider,
@@ -244,7 +307,43 @@ function mapCustomerRow(row: DbCustomerRow): CustomerProfile {
     totalRatings: row.total_ratings ?? 0,
     isDefaulter: Boolean(row.is_defaulter),
     defaulterReason: row.defaulter_reason,
+    codEnabled: Boolean(row.cod_enabled),
+    freeDeliveryEnabled: Boolean(row.free_delivery_enabled),
     updatedAt: row.updated_at,
+  };
+}
+
+function mapUserProfileRow(row: DbUserProfileRow): UserProfile {
+  return {
+    id: row.id,
+    email: row.email ?? null,
+    phone: row.phone ?? null,
+    role: row.role || 'customer',
+    storeId: row.store_id ?? null,
+    deliveryPartnerId: row.delivery_partner_id ?? null,
+    codEnabled: Boolean(row.cod_enabled),
+    freeDeliveryEnabled: Boolean(row.free_delivery_enabled),
+    createdAt: row.created_at,
+  };
+}
+
+function mapPartnerRegistrationRow(row: DbPartnerRegistrationRow): PartnerRegistration {
+  return {
+    id: row.id,
+    userId: row.user_id ?? null,
+    partnerType: row.partner_type,
+    fullName: row.full_name,
+    phone: row.phone,
+    email: row.email ?? null,
+    cafeName: row.cafe_name ?? null,
+    cafeAddress: row.cafe_address ?? null,
+    vehicleType: row.vehicle_type ?? null,
+    vehicleNumber: row.vehicle_number ?? null,
+    notes: row.notes ?? null,
+    status: row.status,
+    adminNote: row.admin_note ?? null,
+    createdAt: row.created_at,
+    reviewedAt: row.reviewed_at ?? null,
   };
 }
 
@@ -278,7 +377,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
       en: row.order_items?.[0]?.store_name_en || 'ChahaChillum Cafe',
       hi: row.order_items?.[0]?.store_name_hi || 'चाहाचिलम कैफ़े',
     },
-    storePhone: matchedStore?.phone || row.order_items?.[0]?.store_phone || '9000000301',
+    storePhone: matchedStore?.phone || row.order_items?.[0]?.store_phone || '7037313650',
     deliveryPartnerId: row.delivery_partner_id ?? null,
     villageId: row.location_id,
     villageName: { en: row.village_name_en, hi: row.village_name_hi },
@@ -304,6 +403,10 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     })),
     subtotal: row.subtotal,
     deliveryFee: row.delivery_fee,
+    distanceKm: row.distance_km != null ? Number(row.distance_km) : null,
+    customerLat: row.customer_lat ?? null,
+    customerLng: row.customer_lng ?? null,
+    freeDeliveryApplied: Boolean(row.free_delivery_applied),
     total: row.total,
     etaRange: row.eta_range || '20–25 mins',
     rider:
@@ -328,25 +431,49 @@ export async function fetchMyUserProfile(userId: string): Promise<UserProfile | 
 
   const { data, error } = await supabase
     .from('user_profiles')
-    .select('id, email, phone, role, store_id, delivery_partner_id')
+    .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
     .eq('id', userId)
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
+    // Fallback if feature_updates_v2.sql columns haven't been run yet
+    const fallbackRes = await supabase
+      .from('user_profiles')
+      .select('id, email, phone, role, store_id, delivery_partner_id')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (fallbackRes.error || !fallbackRes.data) {
+      return {
+        id: userId,
+        role: 'customer',
+        codEnabled: false,
+        freeDeliveryEnabled: false,
+      };
+    }
+
     return {
-      id: userId,
-      role: 'customer',
+      id: fallbackRes.data.id as string,
+      email: (fallbackRes.data.email as string | null) ?? null,
+      phone: (fallbackRes.data.phone as string | null) ?? null,
+      role: ((fallbackRes.data.role as UserRole) || 'customer'),
+      storeId: (fallbackRes.data.store_id as string | null) ?? null,
+      deliveryPartnerId: (fallbackRes.data.delivery_partner_id as string | null) ?? null,
+      codEnabled: false,
+      freeDeliveryEnabled: false,
     };
   }
 
-  return {
-    id: data.id as string,
-    email: (data.email as string | null) ?? null,
-    phone: (data.phone as string | null) ?? null,
-    role: ((data.role as UserRole) || 'customer'),
-    storeId: (data.store_id as string | null) ?? null,
-    deliveryPartnerId: (data.delivery_partner_id as string | null) ?? null,
-  };
+  if (!data) {
+    return {
+      id: userId,
+      role: 'customer',
+      codEnabled: false,
+      freeDeliveryEnabled: false,
+    };
+  }
+
+  return mapUserProfileRow(data as DbUserProfileRow);
 }
 
 export interface CafeMvpBootstrap {
@@ -358,6 +485,9 @@ export interface CafeMvpBootstrap {
   customers: CustomerProfile[] | null;
   customerRatings: CustomerRating[] | null;
   orders: Order[] | null;
+  appSettings: AppSettings | null;
+  userProfiles: UserProfile[] | null;
+  partnerRegistrations: PartnerRegistration[] | null;
 }
 
 /**
@@ -367,7 +497,18 @@ export interface CafeMvpBootstrap {
 export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   if (!supabase) return null;
 
-  const [locRes, storeRes, prodRes, dpRes, custRes, ratingRes, orderRes] = await Promise.all([
+  const [
+    locRes,
+    storeRes,
+    prodRes,
+    dpRes,
+    custRes,
+    ratingRes,
+    orderRes,
+    settingsRes,
+    profilesRes,
+    regsRes,
+  ] = await Promise.all([
     supabase
       .from('locations')
       .select('*')
@@ -395,6 +536,15 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .select('*, order_items(*)')
       .order('created_at', { ascending: false })
       .limit(100),
+    supabase.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
+    supabase
+      .from('user_profiles')
+      .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('partner_registrations')
+      .select('*')
+      .order('created_at', { ascending: false }),
   ]);
 
   const mappedStores =
@@ -428,6 +578,10 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
         .map(mapProductRow)
     : null;
 
+  const settingsRow = !settingsRes.error && settingsRes.data
+    ? (settingsRes.data as DbAppSettingsRow)
+    : null;
+
   return {
     locations: dbLocations ? dbLocations.map(mapLocationRow) : null,
     defaultLocationId: dbLocations?.find((l) => l.is_default)?.id ?? dbLocations?.[0]?.id ?? null,
@@ -448,6 +602,23 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
     orders:
       !orderRes.error && orderRes.data
         ? (orderRes.data as DbOrderRow[]).map((r) => mapDbOrderRow(r, storeLookup))
+        : null,
+    appSettings: settingsRow
+      ? {
+          freeDeliveryEnabled: Boolean(settingsRow.free_delivery_enabled),
+          deliveryRatePerKm: Number(settingsRow.delivery_rate_per_km ?? 10),
+          minDeliveryFee: Number(settingsRow.min_delivery_fee ?? 10),
+          cafeLat: Number(settingsRow.cafe_latitude ?? CAFE_FIXED_COORDS.lat),
+          cafeLng: Number(settingsRow.cafe_longitude ?? CAFE_FIXED_COORDS.lng),
+        }
+      : null,
+    userProfiles:
+      !profilesRes.error && profilesRes.data
+        ? (profilesRes.data as DbUserProfileRow[]).map(mapUserProfileRow)
+        : null,
+    partnerRegistrations:
+      !regsRes.error && regsRes.data
+        ? (regsRes.data as DbPartnerRegistrationRow[]).map(mapPartnerRegistrationRow)
         : null,
   };
 }
@@ -514,7 +685,7 @@ export async function uploadMenuImage(
 }
 
 /**
- * Checks COD eligibility safely via `check_cod_eligibility` RPC (never exposes other customers).
+ * Checks COD eligibility, per-user free delivery, and defaulter status via `check_cod_eligibility` RPC.
  */
 export async function checkCustomerDefaulterInSupabase(
   phone: string
@@ -524,7 +695,12 @@ export async function checkCustomerDefaulterInSupabase(
 
   const { data, error } = await supabase.rpc('check_cod_eligibility', { p_phone: clean });
   if (!error && data) {
-    const res = data as { is_defaulter?: boolean; reason?: string | null };
+    const res = data as {
+      is_defaulter?: boolean;
+      cod_enabled?: boolean;
+      free_delivery_enabled?: boolean;
+      reason?: string | null;
+    };
     return {
       phone: clean,
       name: 'Customer',
@@ -532,6 +708,8 @@ export async function checkCustomerDefaulterInSupabase(
       totalRatings: 0,
       isDefaulter: Boolean(res.is_defaulter),
       defaulterReason: res.reason ?? null,
+      codEnabled: Boolean(res.cod_enabled),
+      freeDeliveryEnabled: Boolean(res.free_delivery_enabled),
     };
   }
 
@@ -544,6 +722,8 @@ export interface VerifiedOrderRpcResult {
     id: string;
     subtotal: number;
     deliveryFee: number;
+    distanceKm?: number | null;
+    freeDeliveryApplied?: boolean;
     total: number;
     paymentStatus: PaymentStatus;
     status: OrderStatus;
@@ -552,9 +732,8 @@ export interface VerifiedOrderRpcResult {
 }
 
 /**
- * Calls server-side PostgreSQL RPC `create_verified_order` so prices, delivery fees,
- * defaulter COD blocks, and totals are ALWAYS computed strictly from database records.
- * Frontend prices/totals are NEVER sent or trusted.
+ * Calls server-side PostgreSQL RPC `create_verified_order` so prices, Haversine ₹10/km delivery fees,
+ * Admin COD permissions, Admin free delivery controls, and totals are ALWAYS computed strictly from DB.
  */
 export async function createVerifiedOrderInSupabase(params: {
   locationId: string;
@@ -565,6 +744,8 @@ export async function createVerifiedOrderInSupabase(params: {
   paymentMode: PaymentMode;
   upiRef?: string;
   items: { productId: string; quantity: number }[];
+  customerLat?: number | null;
+  customerLng?: number | null;
 }): Promise<VerifiedOrderRpcResult> {
   if (!supabase) return { savedToSupabase: false };
 
@@ -580,6 +761,8 @@ export async function createVerifiedOrderInSupabase(params: {
       product_id: it.productId,
       quantity: Math.min(50, Math.max(1, Math.round(it.quantity))),
     })),
+    p_customer_lat: params.customerLat ?? null,
+    p_customer_lng: params.customerLng ?? null,
   });
 
   if (error) {
@@ -591,6 +774,8 @@ export async function createVerifiedOrderInSupabase(params: {
     id: string;
     subtotal: number;
     delivery_fee: number;
+    distance_km?: number | null;
+    free_delivery_applied?: boolean;
     total: number;
     payment_status: PaymentStatus;
     status: OrderStatus;
@@ -602,6 +787,8 @@ export async function createVerifiedOrderInSupabase(params: {
       id: parsed.id,
       subtotal: parsed.subtotal,
       deliveryFee: parsed.delivery_fee,
+      distanceKm: parsed.distance_km != null ? Number(parsed.distance_km) : null,
+      freeDeliveryApplied: Boolean(parsed.free_delivery_applied),
       total: parsed.total,
       paymentStatus: parsed.payment_status,
       status: normalizeOrderStatus(parsed.status),
@@ -832,5 +1019,125 @@ export async function deleteDeliveryPartnerInSupabase(
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const { error } = await supabase.from('delivery_partners').delete().eq('id', partnerId);
+  return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Admin-only global settings update (free delivery toggle, delivery rate).
+ */
+export async function updateAppSettingsInSupabase(
+  patch: Partial<AppSettings>
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false };
+  const payload: Record<string, unknown> = {
+    id: 'default',
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.freeDeliveryEnabled !== undefined) {
+    payload.free_delivery_enabled = patch.freeDeliveryEnabled;
+  }
+  if (patch.deliveryRatePerKm !== undefined) {
+    payload.delivery_rate_per_km = patch.deliveryRatePerKm;
+  }
+  if (patch.minDeliveryFee !== undefined) {
+    payload.min_delivery_fee = patch.minDeliveryFee;
+  }
+  const { error } = await supabase
+    .from('app_settings')
+    .upsert(payload, { onConflict: 'id' });
+  return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Admin-only RPC to toggle COD, Free Delivery, or Defaulter flag on a user & customer record.
+ */
+export async function adminUpdateUserControlsInSupabase(params: {
+  userId?: string | null;
+  phone?: string | null;
+  name?: string | null;
+  codEnabled?: boolean;
+  freeDeliveryEnabled?: boolean;
+  isDefaulter?: boolean;
+  defaulterReason?: string | null;
+}): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false };
+  const { error } = await supabase.rpc('admin_update_user_controls', {
+    p_user_id: params.userId ?? null,
+    p_phone: params.phone ? sanitizePhone(params.phone) : null,
+    p_name: params.name ? sanitizeText(params.name, 80) : null,
+    p_cod_enabled: params.codEnabled ?? null,
+    p_free_delivery_enabled: params.freeDeliveryEnabled ?? null,
+    p_is_defaulter: params.isDefaulter ?? null,
+    p_defaulter_reason: params.defaulterReason ? sanitizeText(params.defaulterReason, 200) : null,
+  });
+  return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Submits a new Cafe Owner or Delivery Partner registration with `status: 'pending'`.
+ */
+export async function submitPartnerRegistrationInSupabase(params: {
+  userId?: string | null;
+  partnerType: PartnerRegistrationType;
+  fullName: string;
+  phone: string;
+  email?: string;
+  cafeName?: string;
+  cafeAddress?: string;
+  vehicleType?: string;
+  vehicleNumber?: string;
+  notes?: string;
+}): Promise<{ ok: boolean; data?: PartnerRegistration; errorMessage?: string }> {
+  if (!supabase) return { ok: false };
+
+  const payload = {
+    user_id: params.userId ?? null,
+    partner_type: params.partnerType,
+    full_name: sanitizeText(params.fullName, 80),
+    phone: sanitizePhone(params.phone),
+    email: params.email ? sanitizeText(params.email, 120).toLowerCase() : null,
+    cafe_name: params.cafeName ? sanitizeText(params.cafeName, 100) : null,
+    cafe_address: params.cafeAddress ? sanitizeText(params.cafeAddress, 180) : null,
+    vehicle_type: params.vehicleType ? sanitizeText(params.vehicleType, 50) : null,
+    vehicle_number: params.vehicleNumber
+      ? sanitizeText(params.vehicleNumber, 30).toUpperCase()
+      : null,
+    notes: params.notes ? sanitizeText(params.notes, 240) : null,
+    status: 'pending' as const,
+  };
+
+  const { data, error } = await supabase
+    .from('partner_registrations')
+    .insert(payload)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, errorMessage: error.message };
+  }
+
+  return {
+    ok: true,
+    data: data ? mapPartnerRegistrationRow(data as DbPartnerRegistrationRow) : undefined,
+  };
+}
+
+/**
+ * Admin-only RPC to Approve or Reject a pending partner registration.
+ * Approving automatically provisions the Store or Delivery Partner & upgrades user_profiles.role.
+ */
+export async function reviewPartnerRegistrationInSupabase(params: {
+  registrationId: string;
+  decision: 'approved' | 'rejected';
+  adminNote?: string;
+}): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false };
+
+  const { error } = await supabase.rpc('review_partner_registration', {
+    p_registration_id: params.registrationId,
+    p_decision: params.decision,
+    p_admin_note: params.adminNote ? sanitizeText(params.adminNote, 240) : null,
+  });
+
   return { ok: !error, errorMessage: error?.message };
 }

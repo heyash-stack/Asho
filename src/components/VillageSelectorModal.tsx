@@ -53,8 +53,8 @@ export const VillageSelectorModal: React.FC = () => {
             </h2>
             <p className="text-[12px] text-[#6B7280] mt-0.5">
               {lang === 'hi'
-                ? 'डिलीवरी समय और शुल्क देखने के लिए अपना गाँव चुनें।'
-                : 'Choose your village for accurate delivery time and fee.'}
+                ? 'सटीक डिलीवरी समय और दूरी के लिए अपना गाँव चुनें।'
+                : 'Choose your village to determine delivery distance & ETA.'}
             </p>
           </div>
           <button
@@ -139,7 +139,6 @@ export const VillageSelectorModal: React.FC = () => {
                       <Clock className="w-3 h-3" />
                       {v.etaRange}
                     </span>
-                    <span className="text-[#6B7280] tabular-nums">₹{v.deliveryFee}</span>
                   </div>
                 </button>
               );

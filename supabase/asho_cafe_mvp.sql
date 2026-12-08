@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS public.stores (
   passcode TEXT,
   address_en TEXT NOT NULL DEFAULT 'Awala Kot Main Market',
   address_hi TEXT NOT NULL DEFAULT 'अवला कोट मेन मार्केट',
-  phone TEXT NOT NULL DEFAULT '9000000101',
-  whatsapp TEXT NOT NULL DEFAULT '919000000101',
+  phone TEXT NOT NULL DEFAULT '7037313650',
+  whatsapp TEXT NOT NULL DEFAULT '917037313650',
   rating NUMERIC(2, 1) NOT NULL DEFAULT 4.8,
   reviews_count INTEGER NOT NULL DEFAULT 0,
   eta_mins TEXT NOT NULL DEFAULT '15–25 mins',
@@ -328,8 +328,8 @@ INSERT INTO public.stores (
   '1234',
   'Main Market, Awala Kot',
   'मेन मार्केट, अवला कोट',
-  '9000000301',
-  '919000000301',
+  '7037313650',
+  '917037313650',
   4.8,
   124,
   '15–25 mins',
@@ -364,7 +364,7 @@ ON CONFLICT (id) DO UPDATE SET
   in_stock = EXCLUDED.in_stock;
 
 INSERT INTO public.delivery_partners (name, phone, passcode, avg_rating, total_ratings, is_active)
-VALUES ('Rohit Bisht', '9000009001', '1234', 5.00, 0, true)
+VALUES ('Rohit Bisht', '7037313650', '1234', 5.00, 0, true)
 ON CONFLICT (phone) DO UPDATE SET
   name = EXCLUDED.name,
   passcode = EXCLUDED.passcode,

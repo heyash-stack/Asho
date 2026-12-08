@@ -852,6 +852,6 @@ CREATE POLICY "Owners and admins delete menu-images"
 --   -- Make Delivery Partner (linked to delivery_partners row):
 --   UPDATE public.user_profiles
 --   SET role = 'delivery_partner',
---       delivery_partner_id = (SELECT id FROM public.delivery_partners WHERE phone = '9000009001' LIMIT 1)
---   WHERE phone = '9000009001';
+--       delivery_partner_id = (SELECT id FROM public.delivery_partners WHERE phone = '7037313650' LIMIT 1)
+--   WHERE phone = '7037313650';
 -- ============================================================================

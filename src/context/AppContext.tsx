@@ -2,14 +2,18 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { User } from '@supabase/supabase-js';
 import {
+  AppSettings,
   AppTab,
   CartItem,
+  Coordinates,
   CustomerProfile,
   CustomerRating,
   DeliveryPartner,
   Language,
   Order,
   OrderStatus,
+  PartnerRegistration,
+  PartnerRegistrationType,
   PaymentMode,
   PaymentStatus,
   Product,
@@ -32,6 +36,7 @@ import {
 } from '../data/cafeCatalog';
 import { supabase } from '../lib/supabase';
 import {
+  adminUpdateUserControlsInSupabase,
   checkCustomerDefaulterInSupabase,
   createVerifiedOrderInSupabase,
   DbOrderRow,
@@ -43,16 +48,26 @@ import {
   fetchOrdersFromSupabase,
   mapDbOrderRow,
   normalizeOrderStatus,
+  reviewPartnerRegistrationInSupabase,
   setCustomerDefaulterInSupabase,
   submitCustomerRatingInSupabase,
   submitDeliveryBoyRatingInSupabase,
+  submitPartnerRegistrationInSupabase,
   toggleProductStockInSupabase,
   toggleStoreOpenInSupabase,
+  updateAppSettingsInSupabase,
   updateOrderInSupabase,
   upsertDeliveryPartnerInSupabase,
   upsertProductInSupabase,
   upsertStoreInSupabase,
 } from '../lib/supabaseService';
+import {
+  CAFE_FIXED_COORDS,
+  calculateDistanceDeliveryFee,
+  DELIVERY_RATE_PER_KM,
+  MIN_DELIVERY_FEE,
+  resolveDeliveryDistanceKm,
+} from '../utils/distance';
 import {
   sanitizePhone,
   sanitizeRating,
@@ -68,6 +83,17 @@ interface CheckoutPayload {
   paymentMode: PaymentMode;
   paymentStatus?: PaymentStatus;
   upiRef?: string;
+  customerLat?: number | null;
+  customerLng?: number | null;
+  distanceKm?: number | null;
+  freeDeliveryApplied?: boolean;
+}
+
+export interface DeliveryQuote {
+  distanceKm: number;
+  distanceSource: 'gps' | 'village';
+  deliveryFee: number;
+  freeDeliveryApplied: boolean;
 }
 
 interface AppContextValue {
@@ -82,7 +108,10 @@ interface AppContextValue {
   products: Product[];
   deliveryPartners: DeliveryPartner[];
   customers: CustomerProfile[];
+  userProfiles: UserProfile[];
+  partnerRegistrations: PartnerRegistration[];
   customerRatings: CustomerRating[];
+  appSettings: AppSettings;
   defaultLocationId: string;
   isLoadingCatalog: boolean;
   catalogSource: 'supabase' | 'local';
@@ -90,11 +119,20 @@ interface AppContextValue {
   getCustomerByPhone: (phone: string) => CustomerProfile | undefined;
   checkCustomerDefaulter: (phone: string) => Promise<CustomerProfile | null>;
 
-  // Selected Village
+  // Selected Village & Distance-Based Delivery Quote
   selectedVillageId: string;
   hasChosenVillage: boolean;
   currentVillage: Village;
   selectVillage: (villageId: string) => void;
+  customerGpsCoords: Coordinates | null;
+  setCustomerGpsCoords: (coords: Coordinates | null) => void;
+  isDeliveryLocationDetermined: boolean;
+  deliveryDistanceKm: number | null;
+  computeDeliveryQuote: (
+    villageId: string | null,
+    gpsCoords?: Coordinates | null,
+    userFreeDeliveryOverride?: boolean
+  ) => DeliveryQuote | null;
   isVillageModalOpen: boolean;
   setVillageModalOpen: (open: boolean) => void;
 
@@ -112,9 +150,8 @@ interface AppContextValue {
   clearCart: () => void;
   cartCount: number;
   cartSubtotal: number;
-  deliveryFee: number;
+  deliveryFee: number | null;
   grandTotal: number;
-  amountForFreeDelivery: number;
 
   // Orders & Realtime New Order Queue (for /shop & /admin alerts)
   orders: Order[];
@@ -149,6 +186,35 @@ interface AppContextValue {
     isDefaulter: boolean,
     reason?: string
   ) => Promise<void>;
+
+  // Admin Settings, Per-User COD/Free Delivery & Partner Registrations
+  toggleGlobalFreeDelivery: (enabled: boolean) => Promise<void>;
+  updateUserPrivileges: (params: {
+    userId?: string | null;
+    phone?: string | null;
+    name?: string | null;
+    codEnabled?: boolean;
+    freeDeliveryEnabled?: boolean;
+    isDefaulter?: boolean;
+    defaulterReason?: string | null;
+  }) => Promise<void>;
+  submitPartnerRegistration: (params: {
+    partnerType: PartnerRegistrationType;
+    fullName: string;
+    phone: string;
+    email?: string;
+    cafeName?: string;
+    cafeAddress?: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    notes?: string;
+  }) => Promise<{ ok: boolean; data?: PartnerRegistration; errorMessage?: string }>;
+  reviewPartnerRegistration: (
+    registrationId: string,
+    decision: 'approved' | 'rejected',
+    adminNote?: string
+  ) => Promise<void>;
+  refreshAdminData: () => Promise<void>;
 
   // Store & Menu Management (/shop & /admin)
   toggleStoreOpen: (storeId: string) => Promise<void>;
@@ -199,8 +265,18 @@ const STORAGE_KEYS = {
   partners: 'asho_cafe_partners_v2',
   customers: 'asho_cafe_customers_v2',
   ratings: 'asho_cafe_ratings_v2',
+  appSettings: 'asho_app_settings_v2',
+  partnerRegs: 'asho_partner_regs_v2',
   customerInfo: 'asho_customer_v1',
   security: 'asho_security_v1',
+};
+
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  freeDeliveryEnabled: false,
+  deliveryRatePerKm: DELIVERY_RATE_PER_KM,
+  minDeliveryFee: MIN_DELIVERY_FEE,
+  cafeLat: CAFE_FIXED_COORDS.lat,
+  cafeLng: CAFE_FIXED_COORDS.lng,
 };
 
 const DEFAULT_SECURITY: SecurityState = {
@@ -263,9 +339,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [customers, setCustomers] = useState<CustomerProfile[]>(() =>
     safeRead<CustomerProfile[]>(STORAGE_KEYS.customers, [])
   );
+  const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
+  const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>(() =>
+    safeRead<PartnerRegistration[]>(STORAGE_KEYS.partnerRegs, [])
+  );
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>(() =>
     safeRead<CustomerRating[]>(STORAGE_KEYS.ratings, [])
   );
+  const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_APP_SETTINGS,
+    ...safeRead<Partial<AppSettings>>(STORAGE_KEYS.appSettings, {}),
+  }));
+  const [customerGpsCoords, setCustomerGpsCoords] = useState<Coordinates | null>(null);
   const [defaultLocationId, setDefaultLocationId] = useState<string>(FALLBACK_DEFAULT_LOCATION_ID);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
   const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>('local');
@@ -352,6 +437,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(STORAGE_KEYS.ratings, JSON.stringify(customerRatings));
   }, [customerRatings]);
   useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.appSettings, JSON.stringify(appSettings));
+  }, [appSettings]);
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.partnerRegs, JSON.stringify(partnerRegistrations));
+  }, [partnerRegistrations]);
+  useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.customerInfo, JSON.stringify(savedCustomer));
   }, [savedCustomer]);
   useEffect(() => {
@@ -416,55 +507,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  const hydrateFromSupabase = useCallback(async (isCancelled?: () => boolean) => {
+    setIsLoadingCatalog(true);
+    try {
+      const data = await fetchCafeMvpData();
+      if (isCancelled?.() || !data) return;
+      let usedSupabase = false;
+
+      if (data.locations && data.locations.length > 0) {
+        setLocations(data.locations);
+        if (data.defaultLocationId) setDefaultLocationId(data.defaultLocationId);
+        usedSupabase = true;
+      }
+      if (data.stores && data.stores.length > 0) {
+        const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
+        setStores(cafeOnly.length > 0 ? cafeOnly : data.stores);
+        usedSupabase = true;
+      }
+      if (data.products && data.products.length > 0) {
+        setProducts(data.products);
+        usedSupabase = true;
+      }
+      if (data.deliveryPartners) {
+        setDeliveryPartners(data.deliveryPartners);
+        if (data.deliveryPartners.length > 0) usedSupabase = true;
+      }
+      if (data.customers) {
+        setCustomers(data.customers);
+      }
+      if (data.customerRatings) {
+        setCustomerRatings(data.customerRatings);
+      }
+      if (data.orders) {
+        setOrders(data.orders);
+      }
+      if (data.appSettings) {
+        setAppSettings(data.appSettings);
+      }
+      if (data.userProfiles) {
+        setUserProfiles(data.userProfiles);
+      }
+      if (data.partnerRegistrations) {
+        setPartnerRegistrations(data.partnerRegistrations);
+      }
+      if (usedSupabase) setCatalogSource('supabase');
+    } finally {
+      if (!isCancelled?.()) setIsLoadingCatalog(false);
+    }
+  }, []);
+
   // Load Cafe MVP data from Supabase on mount & whenever authenticated identity/role changes
   useEffect(() => {
     let cancelled = false;
-
-    const loadAll = async () => {
-      setIsLoadingCatalog(true);
-      try {
-        const data = await fetchCafeMvpData();
-        if (cancelled || !data) return;
-        let usedSupabase = false;
-
-        if (data.locations && data.locations.length > 0) {
-          setLocations(data.locations);
-          if (data.defaultLocationId) setDefaultLocationId(data.defaultLocationId);
-          usedSupabase = true;
-        }
-        if (data.stores && data.stores.length > 0) {
-          const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
-          setStores(cafeOnly.length > 0 ? cafeOnly : data.stores);
-          usedSupabase = true;
-        }
-        if (data.products && data.products.length > 0) {
-          setProducts(data.products);
-          usedSupabase = true;
-        }
-        if (data.deliveryPartners) {
-          setDeliveryPartners(data.deliveryPartners);
-          if (data.deliveryPartners.length > 0) usedSupabase = true;
-        }
-        if (data.customers) {
-          setCustomers(data.customers);
-        }
-        if (data.customerRatings) {
-          setCustomerRatings(data.customerRatings);
-        }
-        if (data.orders) {
-          setOrders(data.orders);
-        }
-        if (usedSupabase) setCatalogSource('supabase');
-      } finally {
-        if (!cancelled) setIsLoadingCatalog(false);
-      }
-    };
-
-    void loadAll();
+    void hydrateFromSupabase(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [authUser?.id, userProfile?.role]);
+  }, [authUser?.id, userProfile?.role, hydrateFromSupabase]);
+
+  const refreshAdminData = useCallback(async () => {
+    await hydrateFromSupabase();
+  }, [hydrateFromSupabase]);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
     const remote = await fetchOrdersFromSupabase(storeLookup);
@@ -682,17 +785,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { cartCount: count, cartSubtotal: subtotal };
   }, [cart, products]);
 
-  const deliveryFee =
-    cartSubtotal === 0
-      ? 0
-      : cartSubtotal >= currentVillage.freeDeliveryAbove
-        ? 0
-        : currentVillage.deliveryFee;
+  const isDeliveryLocationDetermined = hasChosenVillage || customerGpsCoords !== null;
 
-  const grandTotal = cartSubtotal + deliveryFee;
-  const amountForFreeDelivery = Math.max(0, currentVillage.freeDeliveryAbove - cartSubtotal);
+  const computeDeliveryQuote = useCallback(
+    (
+      villageId: string | null,
+      gpsCoords?: Coordinates | null,
+      userFreeDeliveryOverride?: boolean
+    ): DeliveryQuote | null => {
+      const targetVillage = villageId ? locations.find((v) => v.id === villageId) ?? null : null;
+      const cafeCoords: Coordinates = {
+        lat: activeCafeStore.latitude ?? appSettings.cafeLat ?? CAFE_FIXED_COORDS.lat,
+        lng: activeCafeStore.longitude ?? appSettings.cafeLng ?? CAFE_FIXED_COORDS.lng,
+      };
+      const resolved = resolveDeliveryDistanceKm({
+        cafeCoords,
+        village: targetVillage,
+        customerGps: gpsCoords ?? null,
+      });
+      if (!resolved) return null;
 
-  // Place Cafe Order (Prices, delivery fee, and defaulter COD check are enforced server-side via RPC)
+      const freeApplied =
+        appSettings.freeDeliveryEnabled ||
+        Boolean(userProfile?.freeDeliveryEnabled) ||
+        Boolean(userFreeDeliveryOverride);
+
+      const fee = calculateDistanceDeliveryFee({
+        distanceKm: resolved.distanceKm,
+        freeDeliveryEnabled: freeApplied,
+        ratePerKm: appSettings.deliveryRatePerKm,
+        minFee: appSettings.minDeliveryFee,
+      });
+
+      return {
+        distanceKm: resolved.distanceKm,
+        distanceSource: resolved.source,
+        deliveryFee: fee,
+        freeDeliveryApplied: freeApplied,
+      };
+    },
+    [
+      locations,
+      activeCafeStore.latitude,
+      activeCafeStore.longitude,
+      appSettings,
+      userProfile?.freeDeliveryEnabled,
+    ]
+  );
+
+  const activeDeliveryQuote = useMemo(() => {
+    if (!isDeliveryLocationDetermined || cartSubtotal === 0) return null;
+    return computeDeliveryQuote(hasChosenVillage ? selectedVillageId : null, customerGpsCoords);
+  }, [
+    isDeliveryLocationDetermined,
+    cartSubtotal,
+    computeDeliveryQuote,
+    hasChosenVillage,
+    selectedVillageId,
+    customerGpsCoords,
+  ]);
+
+  const deliveryDistanceKm = activeDeliveryQuote?.distanceKm ?? null;
+  const deliveryFee = cartSubtotal === 0 ? 0 : activeDeliveryQuote ? activeDeliveryQuote.deliveryFee : null;
+  const grandTotal = cartSubtotal + (deliveryFee ?? 0);
+
+  // Place Cafe Order (Prices, Haversine ₹10/km fee, Admin COD & Free Delivery enforced server-side)
   const placeCartOrder = async (payload: CheckoutPayload): Promise<Order> => {
     setIsSubmittingOrder(true);
     try {
@@ -730,10 +887,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
+      const localGps =
+        payload.customerLat != null && payload.customerLng != null
+          ? { lat: payload.customerLat, lng: payload.customerLng }
+          : customerGpsCoords;
+      const localQuote = computeDeliveryQuote(
+        village.id,
+        localGps,
+        payload.freeDeliveryApplied
+      );
+
       const nowTs = nowTimeString();
       let finalOrderId = generateId('ASHO');
       let finalSubtotal = items.reduce((acc, it) => acc + it.price * it.quantity, 0);
-      let finalDeliveryFee = finalSubtotal >= village.freeDeliveryAbove ? 0 : village.deliveryFee;
+      let finalDistanceKm = payload.distanceKm ?? localQuote?.distanceKm ?? village.distanceKm ?? 1.5;
+      let finalFreeApplied = Boolean(payload.freeDeliveryApplied ?? localQuote?.freeDeliveryApplied);
+      let finalDeliveryFee = localQuote
+        ? localQuote.deliveryFee
+        : calculateDistanceDeliveryFee({
+            distanceKm: finalDistanceKm,
+            freeDeliveryEnabled: finalFreeApplied,
+            ratePerKm: appSettings.deliveryRatePerKm,
+            minFee: appSettings.minDeliveryFee,
+          });
       let finalTotal = finalSubtotal + finalDeliveryFee;
       let finalPaymentStatus: PaymentStatus =
         payload.paymentMode === 'cod' ? 'cod_pending' : safeUpiRef ? 'upi_initiated' : 'pending';
@@ -750,6 +926,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           paymentMode: payload.paymentMode,
           upiRef: safeUpiRef,
           items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
+          customerLat: localGps?.lat ?? null,
+          customerLng: localGps?.lng ?? null,
         });
 
         if (!rpcRes.savedToSupabase || !rpcRes.serverOrder) {
@@ -766,6 +944,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         finalOrderId = rpcRes.serverOrder.id;
         finalSubtotal = rpcRes.serverOrder.subtotal;
         finalDeliveryFee = rpcRes.serverOrder.deliveryFee;
+        finalDistanceKm = rpcRes.serverOrder.distanceKm ?? finalDistanceKm;
+        finalFreeApplied = Boolean(rpcRes.serverOrder.freeDeliveryApplied);
         finalTotal = rpcRes.serverOrder.total;
         finalPaymentStatus = rpcRes.serverOrder.paymentStatus;
         finalStatus = rpcRes.serverOrder.status;
@@ -792,6 +972,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         items,
         subtotal: finalSubtotal,
         deliveryFee: finalDeliveryFee,
+        distanceKm: finalDistanceKm,
+        customerLat: localGps?.lat ?? null,
+        customerLng: localGps?.lng ?? null,
+        freeDeliveryApplied: finalFreeApplied,
         total: finalTotal,
         etaRange: village.etaRange,
         rider: null,
@@ -1048,6 +1232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         totalRatings: calcTotal,
         isDefaulter: autoFlag,
         defaulterReason: autoReason,
+        codEnabled: autoFlag ? false : Boolean(existingCust?.codEnabled),
+        freeDeliveryEnabled: Boolean(existingCust?.freeDeliveryEnabled),
         updatedAt: new Date().toISOString(),
       };
       const exists = prev.some((c) => c.phone === cleanPhone);
@@ -1091,6 +1277,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           totalRatings: 0,
           isDefaulter,
           defaulterReason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
+          codEnabled: false,
+          freeDeliveryEnabled: false,
         },
         ...prev,
       ];
@@ -1100,7 +1288,211 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(
       isDefaulter
         ? `Customer ${clean} flagged as DEFAULTER (COD disabled).`
-        : `Customer ${clean} unflagged (COD enabled).`
+        : `Customer ${clean} unflagged.`
+    );
+  };
+
+  // Admin: Global Free Delivery Toggle
+  const toggleGlobalFreeDelivery = async (enabled: boolean) => {
+    setAppSettings((prev) => ({ ...prev, freeDeliveryEnabled: enabled }));
+    if (supabase) {
+      const res = await updateAppSettingsInSupabase({ freeDeliveryEnabled: enabled });
+      if (!res.ok) {
+        setAppSettings((prev) => ({ ...prev, freeDeliveryEnabled: !enabled }));
+        showToast(res.errorMessage || 'Failed to update free delivery setting.');
+        return;
+      }
+    }
+    showToast(
+      enabled
+        ? 'Global Free Delivery ENABLED by Admin.'
+        : 'Global Free Delivery DISABLED (₹10/km distance fee active).'
+    );
+  };
+
+  // Admin: Per-User / Customer COD & Free Delivery Toggle
+  const updateUserPrivileges = async (params: {
+    userId?: string | null;
+    phone?: string | null;
+    name?: string | null;
+    codEnabled?: boolean;
+    freeDeliveryEnabled?: boolean;
+    isDefaulter?: boolean;
+    defaulterReason?: string | null;
+  }) => {
+    const cleanPhone = params.phone ? sanitizePhone(params.phone) : '';
+    if (supabase) {
+      const res = await adminUpdateUserControlsInSupabase(params);
+      if (!res.ok) {
+        showToast(res.errorMessage || 'Unable to update user privileges.');
+        return;
+      }
+    }
+
+    if (params.userId) {
+      setUserProfiles((prev) =>
+        prev.map((u) =>
+          u.id === params.userId
+            ? {
+                ...u,
+                codEnabled: params.codEnabled ?? u.codEnabled,
+                freeDeliveryEnabled: params.freeDeliveryEnabled ?? u.freeDeliveryEnabled,
+              }
+            : u
+        )
+      );
+      if (userProfile?.id === params.userId) {
+        setUserProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                codEnabled: params.codEnabled ?? prev.codEnabled,
+                freeDeliveryEnabled: params.freeDeliveryEnabled ?? prev.freeDeliveryEnabled,
+              }
+            : prev
+        );
+      }
+    }
+
+    if (cleanPhone.length === 10) {
+      setUserProfiles((prev) =>
+        prev.map((u) =>
+          u.phone && sanitizePhone(u.phone) === cleanPhone
+            ? {
+                ...u,
+                codEnabled: params.codEnabled ?? u.codEnabled,
+                freeDeliveryEnabled: params.freeDeliveryEnabled ?? u.freeDeliveryEnabled,
+              }
+            : u
+        )
+      );
+      setCustomers((prev) => {
+        const exists = prev.some((c) => c.phone === cleanPhone);
+        if (exists) {
+          return prev.map((c) =>
+            c.phone === cleanPhone
+              ? {
+                  ...c,
+                  codEnabled: params.codEnabled ?? c.codEnabled,
+                  freeDeliveryEnabled: params.freeDeliveryEnabled ?? c.freeDeliveryEnabled,
+                  isDefaulter: params.isDefaulter ?? c.isDefaulter,
+                  defaulterReason:
+                    params.isDefaulter === undefined
+                      ? c.defaulterReason
+                      : params.isDefaulter
+                      ? params.defaulterReason || 'Flagged by Admin'
+                      : null,
+                }
+              : c
+          );
+        }
+        return [
+          {
+            phone: cleanPhone,
+            name: params.name || 'Customer',
+            avgRating: 5.0,
+            totalRatings: 0,
+            isDefaulter: Boolean(params.isDefaulter),
+            defaulterReason: params.isDefaulter
+              ? params.defaulterReason || 'Flagged by Admin'
+              : null,
+            codEnabled: Boolean(params.codEnabled),
+            freeDeliveryEnabled: Boolean(params.freeDeliveryEnabled),
+          },
+          ...prev,
+        ];
+      });
+    }
+
+    showToast('User permissions updated.');
+  };
+
+  // Public / Authenticated: Register as Cafe Owner or Delivery Partner (`status: 'pending'`)
+  const submitPartnerRegistration = async (params: {
+    partnerType: PartnerRegistrationType;
+    fullName: string;
+    phone: string;
+    email?: string;
+    cafeName?: string;
+    cafeAddress?: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    notes?: string;
+  }): Promise<{ ok: boolean; data?: PartnerRegistration; errorMessage?: string }> => {
+    if (supabase) {
+      const res = await submitPartnerRegistrationInSupabase({
+        userId: authUser?.id ?? null,
+        ...params,
+      });
+      if (!res.ok) {
+        showToast(res.errorMessage || 'Registration could not be submitted.');
+        return res;
+      }
+      if (res.data) {
+        setPartnerRegistrations((prev) => [res.data!, ...prev]);
+      }
+      showToast('Registration submitted! Pending Admin approval.');
+      return res;
+    }
+
+    const localReg: PartnerRegistration = {
+      id: `local-reg-${Date.now()}`,
+      userId: authUser?.id ?? null,
+      partnerType: params.partnerType,
+      fullName: sanitizeText(params.fullName, 80),
+      phone: sanitizePhone(params.phone),
+      email: params.email ? sanitizeText(params.email, 120).toLowerCase() : null,
+      cafeName: params.cafeName ? sanitizeText(params.cafeName, 100) : null,
+      cafeAddress: params.cafeAddress ? sanitizeText(params.cafeAddress, 180) : null,
+      vehicleType: params.vehicleType ? sanitizeText(params.vehicleType, 50) : null,
+      vehicleNumber: params.vehicleNumber
+        ? sanitizeText(params.vehicleNumber, 30).toUpperCase()
+        : null,
+      notes: params.notes ? sanitizeText(params.notes, 240) : null,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    setPartnerRegistrations((prev) => [localReg, ...prev]);
+    showToast('Registration submitted! Pending Admin approval.');
+    return { ok: true, data: localReg };
+  };
+
+  // Admin: Approve or Reject a Pending Partner Registration
+  const reviewPartnerRegistration = async (
+    registrationId: string,
+    decision: 'approved' | 'rejected',
+    adminNote?: string
+  ) => {
+    if (supabase) {
+      const res = await reviewPartnerRegistrationInSupabase({
+        registrationId,
+        decision,
+        adminNote,
+      });
+      if (!res.ok) {
+        showToast(res.errorMessage || 'Could not update registration.');
+        return;
+      }
+      await hydrateFromSupabase();
+    } else {
+      setPartnerRegistrations((prev) =>
+        prev.map((r) =>
+          r.id === registrationId
+            ? {
+                ...r,
+                status: decision,
+                adminNote: adminNote || null,
+                reviewedAt: new Date().toISOString(),
+              }
+            : r
+        )
+      );
+    }
+
+    showToast(
+      decision === 'approved'
+        ? 'Partner approved! Store/Rider access activated.'
+        : 'Registration rejected.'
     );
   };
 
@@ -1242,6 +1634,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsRoleLoading(false);
     setCustomers([]);
     setCustomerRatings([]);
+    setUserProfiles([]);
+    setPartnerRegistrations([]);
     if (supabase) {
       setOrders([]);
       localStorage.removeItem(STORAGE_KEYS.orders);
@@ -1291,7 +1685,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         products,
         deliveryPartners,
         customers,
+        userProfiles,
+        partnerRegistrations,
         customerRatings,
+        appSettings,
         defaultLocationId,
         isLoadingCatalog,
         catalogSource,
@@ -1302,6 +1699,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hasChosenVillage,
         currentVillage,
         selectVillage,
+        customerGpsCoords,
+        setCustomerGpsCoords,
+        isDeliveryLocationDetermined,
+        deliveryDistanceKm,
+        computeDeliveryQuote,
         isVillageModalOpen,
         setVillageModalOpen,
         activeTab,
@@ -1317,7 +1719,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cartSubtotal,
         deliveryFee,
         grandTotal,
-        amountForFreeDelivery,
         orders,
         latestIncomingOrder,
         dismissIncomingOrder: () => setLatestIncomingOrder(null),
@@ -1333,6 +1734,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rateDeliveryBoy,
         submitDeliveryCustomerRating,
         toggleCustomerDefaulter,
+        toggleGlobalFreeDelivery,
+        updateUserPrivileges,
+        submitPartnerRegistration,
+        reviewPartnerRegistration,
+        refreshAdminData,
         toggleStoreOpen,
         saveStore,
         saveProduct,

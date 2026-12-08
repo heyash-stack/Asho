@@ -18,7 +18,7 @@ import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
-import { buildUpiIntentUrl, DEFAULT_UPI_ID, DEFAULT_UPI_PAYEE } from '../utils/upi';
+import { buildUpiIntentUrl, DEFAULT_UPI_ID } from '../utils/upi';
 import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 
 const TRACKER_STEPS: {
@@ -319,7 +319,7 @@ export const OrderTrackerModal: React.FC = () => {
                 <a
                   href={buildUpiIntentUrl({
                     upiId: DEFAULT_UPI_ID,
-                    payeeName: order.storeName.en || DEFAULT_UPI_PAYEE,
+                    payeeName: 'Asho',
                     amount: order.total,
                     orderRef: order.id,
                     note: `Asho Order ${order.id}`,
@@ -341,7 +341,15 @@ export const OrderTrackerModal: React.FC = () => {
                   </span>
                 </div>
               ))}
-              <div className="pt-2 border-t border-[#E8ECF0] flex justify-between font-bold text-[#111827]">
+              <div className="pt-2 border-t border-[#E8ECF0] flex justify-between text-[#6B7280] text-[12px]">
+                <span>
+                  Delivery Fee{order.distanceKm ? ` (${order.distanceKm.toFixed(1)} km)` : ''}
+                </span>
+                <span className="font-medium text-[#111827]">
+                  {order.deliveryFee === 0 ? 'FREE' : `₹${order.deliveryFee}`}
+                </span>
+              </div>
+              <div className="pt-1.5 border-t border-[#E8ECF0] flex justify-between font-bold text-[#111827]">
                 <span>To Pay</span>
                 <span>₹{order.total}</span>
               </div>

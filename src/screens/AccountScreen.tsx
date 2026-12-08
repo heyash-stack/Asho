@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Star,
+  UserPlus,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
@@ -365,6 +366,17 @@ export const AccountScreen: React.FC = () => {
 
       {/* Clean Partner & Staff Portals */}
       <section className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">
+        <Link
+          to="/register"
+          className="px-4 py-3 flex items-center justify-between bg-[#FFF7ED]/50 hover:bg-[#FFF7ED] transition"
+        >
+          <span className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-[#C2410C]">
+            <UserPlus className="w-4 h-4 text-[#EA580C]" />
+            Register as Cafe Owner / Delivery Partner
+          </span>
+          <ChevronRight className="w-4 h-4 text-[#EA580C]" />
+        </Link>
+
         <Link
           to="/shop"
           className="px-4 py-3 flex items-center justify-between hover:bg-[#FAFBFD] transition"
