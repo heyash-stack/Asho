@@ -1,11 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, MapPin, Phone, Star } from 'lucide-react';
+import { Clock, ExternalLink, MapPin, Phone, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 
 export const CafeMenuScreen: React.FC = () => {
-  const { lang, activeCafeStore, products, currentVillage, searchQuery, setSearchQuery } =
-    useApp();
+  const {
+    lang,
+    activeCafeStore,
+    activeCafeCoords,
+    products,
+    currentVillage,
+    searchQuery,
+    setSearchQuery,
+  } = useApp();
 
   const [selectedMenuCat, setSelectedMenuCat] = useState<string>('All');
 
@@ -76,7 +84,7 @@ export const CafeMenuScreen: React.FC = () => {
             </a>
           </div>
 
-          <div className="pt-2.5 border-t border-[#E8ECF0] flex items-center gap-2.5 text-[12px]">
+          <div className="pt-2.5 border-t border-[#E8ECF0] flex flex-wrap items-center gap-2 text-[12px]">
             <span className="inline-flex items-center gap-1 bg-[#15803D] text-white font-bold px-2 py-0.5 rounded-md text-[11px] tabular-nums">
               {activeCafeStore.rating.toFixed(1)}
               <Star className="w-3 h-3 fill-white text-white" />
@@ -85,9 +93,16 @@ export const CafeMenuScreen: React.FC = () => {
               <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
               {currentVillage.etaRange}
             </span>
-            <span className="ml-auto text-[11px] font-medium text-[#6B7280] tabular-nums">
-              {filteredProducts.length} {lang === 'hi' ? 'आइटम' : 'items'}
-            </span>
+            <a
+              href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ml-auto px-2.5 py-1 rounded-lg bg-[#FFF7ED] hover:bg-orange-100 border border-orange-200 text-[#C2410C] text-[11px] font-semibold inline-flex items-center gap-1 transition"
+            >
+              <MapPin className="w-3 h-3" />
+              <span>{lang === 'hi' ? 'Google Maps पर देखें' : 'View on Google Maps'}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
           </div>
         </div>
       </div>

@@ -188,7 +188,9 @@ interface AppContextValue {
   ) => Promise<void>;
 
   // Admin Settings, Per-User COD/Free Delivery & Partner Registrations
+  activeCafeCoords: Coordinates;
   toggleGlobalFreeDelivery: (enabled: boolean) => Promise<void>;
+  updateCafeLocation: (lat: number, lng: number) => Promise<{ ok: boolean; errorMessage?: string }>;
   updateUserPrivileges: (params: {
     userId?: string | null;
     phone?: string | null;
@@ -265,7 +267,7 @@ const STORAGE_KEYS = {
   partners: 'asho_cafe_partners_v2',
   customers: 'asho_cafe_customers_v2',
   ratings: 'asho_cafe_ratings_v2',
-  appSettings: 'asho_app_settings_v2',
+  appSettings: 'asho_app_settings_v3',
   partnerRegs: 'asho_partner_regs_v2',
   customerInfo: 'asho_customer_v1',
   security: 'asho_security_v1',
@@ -787,6 +789,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isDeliveryLocationDetermined = hasChosenVillage || customerGpsCoords !== null;
 
+  const activeCafeCoords = useMemo<Coordinates>(
+    () => ({
+      lat:
+        Number.isFinite(appSettings.cafeLat) && appSettings.cafeLat !== 0
+          ? appSettings.cafeLat
+          : activeCafeStore.latitude ?? CAFE_FIXED_COORDS.lat,
+      lng:
+        Number.isFinite(appSettings.cafeLng) && appSettings.cafeLng !== 0
+          ? appSettings.cafeLng
+          : activeCafeStore.longitude ?? CAFE_FIXED_COORDS.lng,
+    }),
+    [appSettings.cafeLat, appSettings.cafeLng, activeCafeStore.latitude, activeCafeStore.longitude]
+  );
+
   const computeDeliveryQuote = useCallback(
     (
       villageId: string | null,
@@ -794,12 +810,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userFreeDeliveryOverride?: boolean
     ): DeliveryQuote | null => {
       const targetVillage = villageId ? locations.find((v) => v.id === villageId) ?? null : null;
-      const cafeCoords: Coordinates = {
-        lat: activeCafeStore.latitude ?? appSettings.cafeLat ?? CAFE_FIXED_COORDS.lat,
-        lng: activeCafeStore.longitude ?? appSettings.cafeLng ?? CAFE_FIXED_COORDS.lng,
-      };
       const resolved = resolveDeliveryDistanceKm({
-        cafeCoords,
+        cafeCoords: activeCafeCoords,
         village: targetVillage,
         customerGps: gpsCoords ?? null,
       });
@@ -826,8 +838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [
       locations,
-      activeCafeStore.latitude,
-      activeCafeStore.longitude,
+      activeCafeCoords,
       appSettings,
       userProfile?.freeDeliveryEnabled,
     ]
@@ -1310,6 +1321,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  // Admin: Update Cafe Coordinates (Origin for ₹10/km Haversine Fee & Maps Pin)
+  const updateCafeLocation = async (
+    lat: number,
+    lng: number
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      return { ok: false, errorMessage: 'Enter valid Latitude (-90..90) and Longitude (-180..180).' };
+    }
+    const prevLat = appSettings.cafeLat;
+    const prevLng = appSettings.cafeLng;
+
+    setAppSettings((prev) => ({ ...prev, cafeLat: lat, cafeLng: lng }));
+    setStores((prev) =>
+      prev.map((s) =>
+        s.id === activeCafeStore.id ? { ...s, latitude: lat, longitude: lng } : s
+      )
+    );
+
+    if (supabase) {
+      const res = await updateAppSettingsInSupabase(
+        { cafeLat: lat, cafeLng: lng },
+        activeCafeStore.id
+      );
+      if (!res.ok) {
+        setAppSettings((prev) => ({ ...prev, cafeLat: prevLat, cafeLng: prevLng }));
+        showToast(res.errorMessage || 'Failed to save cafe coordinates.');
+        return res;
+      }
+    }
+
+    showToast(`Cafe coordinates updated (${lat.toFixed(6)}, ${lng.toFixed(6)})`);
+    return { ok: true };
+  };
+
   // Admin: Per-User / Customer COD & Free Delivery Toggle
   const updateUserPrivileges = async (params: {
     userId?: string | null;
@@ -1734,7 +1779,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rateDeliveryBoy,
         submitDeliveryCustomerRating,
         toggleCustomerDefaulter,
+        activeCafeCoords,
         toggleGlobalFreeDelivery,
+        updateCafeLocation,
         updateUserPrivileges,
         submitPartnerRegistration,
         reviewPartnerRegistration,

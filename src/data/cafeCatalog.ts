@@ -1,4 +1,5 @@
 import { CafeMenuCategory, DeliveryPartner, Product, Store } from '../types';
+import { DEFAULT_CAFE_LOCATION } from '../config/cafeLocation';
 
 export const DEFAULT_CAFE_STORE_ID = 'cafe-asho-main';
 
@@ -23,8 +24,8 @@ export const DEFAULT_CAFE_STORES: Store[] = [
     rating: 4.8,
     reviewsCount: 124,
     etaMins: '20 mins',
-    latitude: 29.2183,
-    longitude: 79.513,
+    latitude: DEFAULT_CAFE_LOCATION.latitude,
+    longitude: DEFAULT_CAFE_LOCATION.longitude,
     distanceByVillage: {
       'awala-kot': '0.4 km',
       dohniya: '1.6 km',

@@ -1,12 +1,11 @@
 import { Coordinates, Village } from '../types';
+import { DEFAULT_CAFE_COORDS } from '../config/cafeLocation';
 
 /**
- * Fixed geographic coordinates of ChahaChillum Cafe (Awala Kot Main Market).
+ * Fixed default geographic coordinates of ChahaChillum Cafe (Awala Kot).
+ * Imported from `src/config/cafeLocation.ts` and overridable via Admin Dashboard.
  */
-export const CAFE_FIXED_COORDS: Coordinates = {
-  lat: 29.2183,
-  lng: 79.513,
-};
+export const CAFE_FIXED_COORDS: Coordinates = DEFAULT_CAFE_COORDS;
 
 export const DELIVERY_RATE_PER_KM = 10; // ₹10 per km
 export const MIN_DELIVERY_FEE = 10; // Minimum ₹10 delivery charge when free delivery is OFF

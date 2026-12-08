@@ -1023,10 +1023,11 @@ export async function deleteDeliveryPartnerInSupabase(
 }
 
 /**
- * Admin-only global settings update (free delivery toggle, delivery rate).
+ * Admin-only global settings update (free delivery toggle, delivery rate, cafe coordinates).
  */
 export async function updateAppSettingsInSupabase(
-  patch: Partial<AppSettings>
+  patch: Partial<AppSettings>,
+  activeStoreId?: string
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
   const payload: Record<string, unknown> = {
@@ -1042,9 +1043,25 @@ export async function updateAppSettingsInSupabase(
   if (patch.minDeliveryFee !== undefined) {
     payload.min_delivery_fee = patch.minDeliveryFee;
   }
+  if (patch.cafeLat !== undefined && Number.isFinite(patch.cafeLat)) {
+    payload.cafe_latitude = patch.cafeLat;
+  }
+  if (patch.cafeLng !== undefined && Number.isFinite(patch.cafeLng)) {
+    payload.cafe_longitude = patch.cafeLng;
+  }
+
   const { error } = await supabase
     .from('app_settings')
     .upsert(payload, { onConflict: 'id' });
+
+  if (!error && patch.cafeLat !== undefined && patch.cafeLng !== undefined && activeStoreId) {
+    // Also keep the active cafe store row in sync (non-fatal if columns aren't migrated yet)
+    await supabase
+      .from('stores')
+      .update({ latitude: patch.cafeLat, longitude: patch.cafeLng })
+      .eq('id', activeStoreId);
+  }
+
   return { ok: !error, errorMessage: error?.message };
 }
 

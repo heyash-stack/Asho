@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Clock, MapPin, Star } from 'lucide-react';
+import { ChevronRight, Clock, ExternalLink, MapPin, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
   pending: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
@@ -23,6 +24,7 @@ export const HomeScreen: React.FC = () => {
   const {
     lang,
     activeCafeStore,
+    activeCafeCoords,
     products,
     currentVillage,
     orders,
@@ -189,37 +191,55 @@ export const HomeScreen: React.FC = () => {
           </div>
         </Link>
 
-        {/* Restaurant Metadata Strip */}
-        <div className="px-4 py-3 bg-white flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1 bg-[#15803D] text-white text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums">
-                {activeCafeStore.rating.toFixed(1)}
-                <Star className="w-3 h-3 fill-white text-white" />
-              </span>
-              <span className="text-[12px] font-medium text-[#111827] inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
-                {activeCafeStore.etaMins || '20 mins'}
-              </span>
-              <span className="text-slate-300">•</span>
-              <span className="text-[12px] text-[#6B7280] truncate">
-                {activeCafeStore.address[lang]}
-              </span>
+        {/* Restaurant Metadata Strip + Cafe Address & Google Maps Link */}
+        <div className="px-4 py-3 bg-white space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1 bg-[#15803D] text-white text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums">
+                  {activeCafeStore.rating.toFixed(1)}
+                  <Star className="w-3 h-3 fill-white text-white" />
+                </span>
+                <span className="text-[12px] font-medium text-[#111827] inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
+                  {activeCafeStore.etaMins || '20 mins'}
+                </span>
+                <span className="text-slate-300">•</span>
+                <span className="text-[12px] text-[#6B7280] truncate">
+                  {activeCafeStore.address[lang]}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#6B7280] mt-1">
+                {lang === 'hi'
+                  ? 'दूरी के अनुसार डिलीवरी शुल्क (₹10/किमी) • चेकआउट पर गणना'
+                  : 'Distance-based delivery (₹10/km) • Calculated at checkout'}
+              </p>
             </div>
-            <p className="text-[11px] text-[#6B7280] mt-1">
-              {lang === 'hi'
-                ? 'दूरी के अनुसार डिलीवरी शुल्क (₹10/किमी) • चेकआउट पर गणना'
-                : 'Distance-based delivery (₹10/km) • Calculated at checkout'}
-            </p>
+
+            <Link
+              to="/menu"
+              className="shrink-0 text-[12px] font-semibold text-[#EA580C] hover:text-[#C2410C] inline-flex items-center gap-0.5"
+            >
+              {lang === 'hi' ? 'मेन्यू' : 'Menu'}
+              <ChevronRight className="w-4 h-4" />
+            </Link>
           </div>
 
-          <Link
-            to="/menu"
-            className="shrink-0 text-[12px] font-semibold text-[#EA580C] hover:text-[#C2410C] inline-flex items-center gap-0.5"
-          >
-            {lang === 'hi' ? 'मेन्यू' : 'Menu'}
-            <ChevronRight className="w-4 h-4" />
-          </Link>
+          <div className="pt-2 border-t border-[#E8ECF0] flex items-center justify-between gap-2">
+            <p className="text-[12px] text-[#111827] font-medium flex items-center gap-1.5 min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+              <span className="truncate">{activeCafeStore.address[lang]}</span>
+            </p>
+            <a
+              href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 px-2.5 py-1 rounded-lg bg-[#FFF7ED] hover:bg-orange-100 border border-orange-200 text-[#C2410C] text-[11px] font-semibold inline-flex items-center gap-1 transition"
+            >
+              <span>{lang === 'hi' ? 'Google Maps पर देखें' : 'View on Google Maps'}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
       </section>
 

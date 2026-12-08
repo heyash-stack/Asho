@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Coffee,
+  ExternalLink,
   Eye,
   Loader2,
   LogOut,
@@ -34,6 +35,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import {
   sanitizePhone,
   sanitizePrice,
@@ -81,7 +83,9 @@ export const AdminScreen: React.FC = () => {
     saveDeliveryPartner,
     deleteDeliveryPartner,
     toggleCustomerDefaulter,
+    activeCafeCoords,
     toggleGlobalFreeDelivery,
+    updateCafeLocation,
     updateUserPrivileges,
     reviewPartnerRegistration,
     catalogSource,
@@ -131,6 +135,34 @@ export const AdminScreen: React.FC = () => {
   const [flagPhone, setFlagPhone] = useState('');
   const [flagName, setFlagName] = useState('');
   const [flagReason, setFlagReason] = useState('');
+
+  const [latDraft, setLatDraft] = useState<string>(() => String(activeCafeCoords.lat));
+  const [lngDraft, setLngDraft] = useState<string>(() => String(activeCafeCoords.lng));
+  const [coordsError, setCoordsError] = useState('');
+  const [isSavingCoords, setIsSavingCoords] = useState(false);
+
+  useEffect(() => {
+    setLatDraft(String(activeCafeCoords.lat));
+    setLngDraft(String(activeCafeCoords.lng));
+  }, [activeCafeCoords.lat, activeCafeCoords.lng]);
+
+  const handleSaveCafeCoords = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lat = Number(latDraft);
+    const lng = Number(lngDraft);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      setCoordsError('Enter valid coordinates (Latitude -90..90, Longitude -180..180).');
+      return;
+    }
+    setCoordsError('');
+    setIsSavingCoords(true);
+    try {
+      const res = await updateCafeLocation(lat, lng);
+      if (!res.ok) setCoordsError(res.errorMessage || 'Could not update coordinates.');
+    } finally {
+      setIsSavingCoords(false);
+    }
+  };
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -616,6 +648,78 @@ export const AdminScreen: React.FC = () => {
         {/* ==================== TAB 2: CAFE STORES & MENU ==================== */}
         {tab === 'stores' && (
           <div className="space-y-6">
+            {/* Cafe GPS Coordinates Editor (Haversine ₹10/km Origin + Google Maps Pin) */}
+            <form
+              onSubmit={(e) => void handleSaveCafeCoords(e)}
+              className="card-surface rounded-2xl p-4 space-y-3 max-w-2xl"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-[#EA580C]" />
+                    Cafe Location Coordinates (₹{appSettings.deliveryRatePerKm}/km Haversine Origin)
+                  </h2>
+                  <p className="text-[12px] text-[#6B7280] mt-0.5">
+                    Used to calculate customer distance fees and Google Maps pickup links for ChahaChillum Cafe.
+                  </p>
+                </div>
+                <a
+                  href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-[#FFF7ED] border border-orange-200 text-[#C2410C] text-[12px] font-semibold inline-flex items-center gap-1.5 hover:bg-orange-100 transition"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>View on Google Maps</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Latitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={latDraft}
+                    onChange={(e) => setLatDraft(e.target.value)}
+                    placeholder="29.3942263"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Longitude
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={lngDraft}
+                    onChange={(e) => setLngDraft(e.target.value)}
+                    placeholder="79.2919727"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSavingCoords}
+                  className="py-2 px-4 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  {isSavingCoords && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Save Coordinates
+                </button>
+              </div>
+              {coordsError && (
+                <p className="text-[12px] text-[#991B1B] bg-[#FEF2F2] px-3 py-1.5 rounded-xl">
+                  {coordsError}
+                </p>
+              )}
+            </form>
+
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-heading text-[16px] font-bold text-[#111827] flex items-center gap-2">

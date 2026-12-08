@@ -5,8 +5,10 @@ import {
   ArrowLeft,
   Bike,
   CheckCircle2,
+  ExternalLink,
   LogOut,
   MapPin,
+  Navigation,
   Package,
   Phone,
   RefreshCw,
@@ -17,6 +19,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { Order } from '../types';
 import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -28,6 +31,8 @@ const QUICK_REASONS = [
 
 export const DeliveryPanelScreen: React.FC = () => {
   const {
+    activeCafeStore,
+    activeCafeCoords,
     deliveryPartners,
     orders,
     getCustomerByPhone,
@@ -239,7 +244,43 @@ export const DeliveryPanelScreen: React.FC = () => {
         </div>
       </header>
 
-      <div className="p-4 lg:p-6">
+      <div className="p-4 lg:p-6 space-y-4">
+        {/* Cafe Pickup Navigation Card (Google Maps Link for Riders) */}
+        <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center shrink-0">
+              <MapPin className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#EA580C]">
+                Cafe Pickup Point
+              </p>
+              <p className="font-heading text-[14px] font-bold text-[#111827] truncate">
+                {activeCafeStore.name.en === 'Asho Town Cafe'
+                  ? 'ChahaChillum Cafe'
+                  : activeCafeStore.name.en}
+              </p>
+              <p className="text-[12px] text-[#6B7280] truncate">
+                {activeCafeStore.address.en} •{' '}
+                <span className="font-mono text-[11px]">
+                  {activeCafeCoords.lat}, {activeCafeCoords.lng}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 px-3.5 py-2 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            <span>View on Google Maps</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+
         {myOrders.length === 0 ? (
           <div className="card-surface rounded-2xl p-10 text-center space-y-1.5">
             <Package className="w-8 h-8 text-slate-300 mx-auto" />
@@ -287,9 +328,20 @@ export const DeliveryPanelScreen: React.FC = () => {
                             {order.status.replace(/_/g, ' ')}
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#6B7280] mt-0.5">
-                          Pickup: {order.storeName.en}
-                        </p>
+                        <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                          <p className="text-[11px] text-[#6B7280]">
+                            Pickup: {order.storeName.en}
+                          </p>
+                          <a
+                            href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-[#EA580C] hover:underline inline-flex items-center gap-0.5"
+                          >
+                            <MapPin className="w-3 h-3" />
+                            <span>Pickup Map</span>
+                          </a>
+                        </div>
                       </div>
 
                       {isUpiPaid ? (

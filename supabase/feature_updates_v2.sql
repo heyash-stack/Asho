@@ -23,16 +23,19 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   free_delivery_enabled BOOLEAN NOT NULL DEFAULT false,
   delivery_rate_per_km INTEGER NOT NULL DEFAULT 10 CHECK (delivery_rate_per_km >= 0),
   min_delivery_fee INTEGER NOT NULL DEFAULT 10 CHECK (min_delivery_fee >= 0),
-  cafe_latitude DOUBLE PRECISION NOT NULL DEFAULT 29.2183,
-  cafe_longitude DOUBLE PRECISION NOT NULL DEFAULT 79.5130,
+  cafe_latitude DOUBLE PRECISION NOT NULL DEFAULT 29.3942263,
+  cafe_longitude DOUBLE PRECISION NOT NULL DEFAULT 79.2919727,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 INSERT INTO public.app_settings (
   id, free_delivery_enabled, delivery_rate_per_km, min_delivery_fee, cafe_latitude, cafe_longitude
 )
-VALUES ('default', false, 10, 10, 29.2183, 79.5130)
-ON CONFLICT (id) DO NOTHING;
+VALUES ('default', false, 10, 10, 29.3942263, 79.2919727)
+ON CONFLICT (id) DO UPDATE SET
+  cafe_latitude = EXCLUDED.cafe_latitude,
+  cafe_longitude = EXCLUDED.cafe_longitude,
+  updated_at = now();
 
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 
@@ -79,9 +82,9 @@ END $$;
 -- 3. COORDINATES & DISTANCE TRACKING FOR HAVERSINE ₹10/KM FEE
 -- ----------------------------------------------------------------------------
 ALTER TABLE public.stores
-  ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION NOT NULL DEFAULT 29.2183;
+  ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION NOT NULL DEFAULT 29.3942263;
 ALTER TABLE public.stores
-  ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION NOT NULL DEFAULT 79.5130;
+  ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION NOT NULL DEFAULT 79.2919727;
 
 ALTER TABLE public.locations
   ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
@@ -99,25 +102,25 @@ ALTER TABLE public.orders
 ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS free_delivery_applied BOOLEAN NOT NULL DEFAULT false;
 
--- Seed fixed Cafe coordinates (ChahaChillum Cafe, Main Market, Awala Kot)
+-- Seed exact fixed Cafe coordinates (ChahaChillum Cafe, Awala Kot)
 UPDATE public.stores
-SET latitude = 29.2183, longitude = 79.5130
+SET latitude = 29.3942263, longitude = 79.2919727
 WHERE id = 'cafe-asho-main' OR category = 'cafe';
 
--- Seed accurate village coordinates & Haversine distances from Awala Kot Cafe (29.2183, 79.5130)
-UPDATE public.locations SET latitude = 29.2273, longitude = 79.5130, distance_km = 1.00 WHERE id = 'awala-kot';
-UPDATE public.locations SET latitude = 29.2315, longitude = 79.5205, distance_km = 1.64 WHERE id = 'dohniya';
-UPDATE public.locations SET latitude = 29.2085, longitude = 79.5245, distance_km = 1.56 WHERE id = 'pandey-gaon';
-UPDATE public.locations SET latitude = 29.2055, longitude = 79.5290, distance_km = 2.11 WHERE id = 'naya-pandey-gaon';
-UPDATE public.locations SET latitude = 29.2355, longitude = 79.5210, distance_km = 2.07 WHERE id = 'nauda';
-UPDATE public.locations SET latitude = 29.2010, longitude = 79.4970, distance_km = 2.47 WHERE id = 'bajuniya-haldu';
-UPDATE public.locations SET latitude = 29.1965, longitude = 79.4895, distance_km = 3.33 WHERE id = 'chandpur';
-UPDATE public.locations SET latitude = 29.1950, longitude = 79.5320, distance_km = 3.18 WHERE id = 'nathujala';
-UPDATE public.locations SET latitude = 29.1910, longitude = 79.5260, distance_km = 3.29 WHERE id = 'ginatigaon';
-UPDATE public.locations SET latitude = 29.2450, longitude = 79.5365, distance_km = 3.74 WHERE id = 'sonjala';
-UPDATE public.locations SET latitude = 29.1885, longitude = 79.4860, distance_km = 4.22 WHERE id = 'patliya';
-UPDATE public.locations SET latitude = 29.1820, longitude = 79.5250, distance_km = 4.20 WHERE id = 'taliya';
-UPDATE public.locations SET latitude = 29.1770, longitude = 79.5285, distance_km = 4.83 WHERE id = 'syat';
+-- Seed village coordinates & Haversine distances anchored to ChahaChillum Cafe (29.3942263, 79.2919727)
+UPDATE public.locations SET latitude = 29.4032, longitude = 79.2920, distance_km = 1.00 WHERE id = 'awala-kot';
+UPDATE public.locations SET latitude = 29.4074, longitude = 79.2995, distance_km = 1.64 WHERE id = 'dohniya';
+UPDATE public.locations SET latitude = 29.3845, longitude = 79.3035, distance_km = 1.56 WHERE id = 'pandey-gaon';
+UPDATE public.locations SET latitude = 29.3814, longitude = 79.3080, distance_km = 2.11 WHERE id = 'naya-pandey-gaon';
+UPDATE public.locations SET latitude = 29.4114, longitude = 79.3000, distance_km = 2.07 WHERE id = 'nauda';
+UPDATE public.locations SET latitude = 29.3769, longitude = 79.2760, distance_km = 2.47 WHERE id = 'bajuniya-haldu';
+UPDATE public.locations SET latitude = 29.3724, longitude = 79.2685, distance_km = 3.33 WHERE id = 'chandpur';
+UPDATE public.locations SET latitude = 29.3709, longitude = 79.3110, distance_km = 3.18 WHERE id = 'nathujala';
+UPDATE public.locations SET latitude = 29.3669, longitude = 79.3050, distance_km = 3.29 WHERE id = 'ginatigaon';
+UPDATE public.locations SET latitude = 29.4209, longitude = 79.3155, distance_km = 3.74 WHERE id = 'sonjala';
+UPDATE public.locations SET latitude = 29.3644, longitude = 79.2650, distance_km = 4.22 WHERE id = 'patliya';
+UPDATE public.locations SET latitude = 29.3579, longitude = 79.3040, distance_km = 4.20 WHERE id = 'taliya';
+UPDATE public.locations SET latitude = 29.3529, longitude = 79.3075, distance_km = 4.83 WHERE id = 'syat';
 
 -- ----------------------------------------------------------------------------
 -- 4. UPDATE CONTACT MOBILE NUMBER TO 7037313650 ACROSS SEEDED RECORDS
@@ -219,8 +222,8 @@ DECLARE
   v_global_free_delivery BOOLEAN := false;
   v_rate_per_km INTEGER := 10;
   v_min_fee INTEGER := 10;
-  v_cafe_lat DOUBLE PRECISION := 29.2183;
-  v_cafe_lng DOUBLE PRECISION := 79.5130;
+  v_cafe_lat DOUBLE PRECISION := 29.3942263;
+  v_cafe_lng DOUBLE PRECISION := 79.2919727;
   v_target_lat DOUBLE PRECISION;
   v_target_lng DOUBLE PRECISION;
   v_gps_distance NUMERIC(6, 2);
@@ -277,11 +280,11 @@ BEGIN
     v_global_free_delivery := coalesce(v_settings.free_delivery_enabled, false);
     v_rate_per_km := coalesce(v_settings.delivery_rate_per_km, 10);
     v_min_fee := coalesce(v_settings.min_delivery_fee, 10);
-    v_cafe_lat := coalesce(v_store.latitude, v_settings.cafe_latitude, 29.2183);
-    v_cafe_lng := coalesce(v_store.longitude, v_settings.cafe_longitude, 79.5130);
+    v_cafe_lat := coalesce(v_settings.cafe_latitude, v_store.latitude, 29.3942263);
+    v_cafe_lng := coalesce(v_settings.cafe_longitude, v_store.longitude, 79.2919727);
   ELSE
-    v_cafe_lat := coalesce(v_store.latitude, 29.2183);
-    v_cafe_lng := coalesce(v_store.longitude, 79.5130);
+    v_cafe_lat := coalesce(v_store.latitude, 29.3942263);
+    v_cafe_lng := coalesce(v_store.longitude, 79.2919727);
   END IF;
 
   -- 5. Check customer & user COD / Free Delivery / Defaulter privileges
@@ -698,8 +701,8 @@ BEGIN
         coalesce(NULLIF(trim(v_reg.cafe_address), ''), 'Awala Kot Service Area'),
         v_clean_phone,
         '91' || v_clean_phone,
-        29.2183,
-        79.5130,
+        29.3942263,
+        79.2919727,
         true,
         true
       );
