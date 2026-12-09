@@ -4,8 +4,6 @@ import {
   Bike,
   ChevronRight,
   Coffee,
-  KeyRound,
-  Lock,
   LogOut,
   MapPin,
   Package,
@@ -44,30 +42,13 @@ export const AccountScreen: React.FC = () => {
     userProfile,
     signOutAuth,
     security,
-    toggleTwoStepEnabled,
-    toggleRequireOtpEveryOrder,
-    updateSecurityPin,
     clearVerifiedSession,
     openAccountVerification,
   } = useApp();
 
-  const [pinDraft, setPinDraft] = useState('');
-  const [showPinEditor, setShowPinEditor] = useState(false);
-  const [pinError, setPinError] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [starDrafts, setStarDrafts] = useState<Record<string, number>>({});
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
-
-  const handleSavePin = () => {
-    if (!/^\d{4}$/.test(pinDraft)) {
-      setPinError('Enter 4 digits.');
-      return;
-    }
-    setPinError('');
-    updateSecurityPin(pinDraft);
-    setPinDraft('');
-    setShowPinEditor(false);
-  };
 
   return (
     <div className="px-4 pt-4 pb-28 space-y-5">
@@ -254,115 +235,19 @@ export const AccountScreen: React.FC = () => {
         )}
       </section>
 
-      {/* Clean OTP Security Settings Card */}
-      <section className="card-surface rounded-2xl p-4 space-y-3">
-        <h2 className="font-heading text-[14px] font-bold text-[#111827] flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-[#15803D]" />
-          <span>OTP & Security</span>
-        </h2>
-
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[13px] font-medium text-[#111827]">2-Step OTP Protection</p>
-            <p className="text-[11px] text-[#6B7280]">Verify new phone numbers before checkout</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={security.twoStepEnabled}
-            onClick={toggleTwoStepEnabled}
-            className={`w-10 h-6 rounded-full transition relative shrink-0 ${security.twoStepEnabled ? 'bg-[#15803D]' : 'bg-slate-200'
-              }`}
-          >
-            <span
-              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${security.twoStepEnabled ? 'translate-x-5' : 'translate-x-1'
-                }`}
-            />
-          </button>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#E8ECF0]">
-          <div>
-            <p className="text-[13px] font-medium text-[#111827]">OTP on Every Order</p>
-            <p className="text-[11px] text-[#6B7280]">Recommended for shared family phones</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={security.requireOtpEveryOrder}
-            disabled={!security.twoStepEnabled}
-            onClick={toggleRequireOtpEveryOrder}
-            className={`w-10 h-6 rounded-full transition relative shrink-0 disabled:opacity-40 ${security.requireOtpEveryOrder ? 'bg-[#15803D]' : 'bg-slate-200'
-              }`}
-          >
-            <span
-              className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${security.requireOtpEveryOrder ? 'translate-x-5' : 'translate-x-1'
-                }`}
-            />
-          </button>
-        </div>
-
-        <div className="pt-2.5 border-t border-[#E8ECF0] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#6B7280]" />
-              <span className="text-[13px] font-medium text-[#111827]">4-Digit Security PIN</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {security.securityPin && (
-                <button
-                  type="button"
-                  onClick={() => updateSecurityPin(null)}
-                  className="text-[11px] font-medium text-[#991B1B]"
-                >
-                  Remove
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowPinEditor((s) => !s)}
-                className="px-2.5 py-1 rounded-lg bg-[#F5F7FA] border border-[#E8ECF0] text-[11px] font-semibold text-[#111827]"
-              >
-                {security.securityPin ? 'Update' : 'Set PIN'}
-              </button>
-            </div>
-          </div>
-
-          {showPinEditor && (
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                value={pinDraft}
-                onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
-                placeholder="4 digits"
-                className="flex-1 rounded-lg border border-[#E8ECF0] px-3 py-1.5 text-[12px] font-bold tracking-widest"
-              />
-              <button
-                type="button"
-                onClick={handleSavePin}
-                className="px-3 py-1.5 rounded-lg bg-[#111827] text-white text-[12px] font-semibold inline-flex items-center gap-1"
-              >
-                <Lock className="w-3 h-3" />
-                Save
-              </button>
-            </div>
-          )}
-          {pinError && <p className="text-[11px] text-[#991B1B]">{pinError}</p>}
-        </div>
-
-        {(authUser || security.verifiedPhone) && (
+      {/* Sign Out Button when Signed In (2-Step Verification Disabled) */}
+      {(authUser || security.verifiedPhone) && (
+        <section className="card-surface rounded-2xl p-4">
           <button
             type="button"
             onClick={() => void (authUser ? signOutAuth() : clearVerifiedSession())}
-            className="w-full py-2 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#6B7280] text-[12px] font-medium inline-flex items-center justify-center gap-1.5"
+            className="w-full py-2.5 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#6B7280] hover:text-[#111827] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
           </button>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* Clean Partner & Staff Portals */}
       <section className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">

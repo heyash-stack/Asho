@@ -26,12 +26,12 @@ function generateLocalDemoOtp(): string {
 
 const PURPOSE_LABELS: Record<TwoStepPurpose, { en: string; hi: string }> = {
   account: {
-    en: 'Sign In / 2-Step Verification',
-    hi: 'साइन इन / 2-स्टेप वेरिफिकेशन',
+    en: 'Sign In to Asho',
+    hi: 'अशो में साइन इन करें',
   },
   order: {
-    en: 'Verify Phone to Confirm Order',
-    hi: 'ऑर्डर कन्फर्म करने के लिए वेरीफाई करें',
+    en: 'Sign In to Asho',
+    hi: 'अशो में साइन इन करें',
   },
 };
 
@@ -108,11 +108,6 @@ export const TwoStepVerificationModal: React.FC = () => {
 
   const proceedAfterPrimaryAuth = (identifier: string) => {
     setVerifiedIdentifier(identifier);
-    if (security.securityPin && activeChallenge.purpose !== 'account') {
-      setPinDigits(['', '', '', '']);
-      setStep('pin');
-      return;
-    }
     setStep('verified');
     setTimeout(() => {
       completeTwoStepVerification(identifier);
@@ -376,11 +371,11 @@ export const TwoStepVerificationModal: React.FC = () => {
             <span>
               {isSupabaseConfigured
                 ? lang === 'hi'
-                  ? '2-स्टेप वेरिफिकेशन'
-                  : '2-Step Verification'
+                  ? 'अकाउंट साइन इन'
+                  : 'Account Sign In'
                 : lang === 'hi'
-                ? '2-स्टेप वेरिफिकेशन (डेमो)'
-                : '2-Step Verification (Local Demo)'}
+                ? 'अकाउंट साइन इन (डेमो)'
+                : 'Account Sign In (Local Demo)'}
             </span>
           </div>
 

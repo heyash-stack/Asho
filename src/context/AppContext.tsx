@@ -282,7 +282,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
 };
 
 const DEFAULT_SECURITY: SecurityState = {
-  twoStepEnabled: true,
+  twoStepEnabled: false,
   requireOtpEveryOrder: false,
   verifiedPhone: null,
   verifiedAt: null,
@@ -380,6 +380,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [security, setSecurity] = useState<SecurityState>(() => ({
     ...DEFAULT_SECURITY,
     ...safeRead<Partial<SecurityState>>(STORAGE_KEYS.security, {}),
+    twoStepEnabled: false,
+    requireOtpEveryOrder: false,
+    securityPin: null,
   }));
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(Boolean(supabase));
@@ -1642,11 +1645,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Boolean(authUser && clean.length === 10);
   };
 
-  const needsOtpForOrder = (phone: string) => {
-    if (!security.twoStepEnabled) return false;
-    if (security.requireOtpEveryOrder) return true;
-    return !isPhoneVerified(phone);
-  };
+  // 2-Step Verification is disabled — checkout places orders directly without OTP/PIN gate
+  const needsOtpForOrder = (_phone: string) => false;
 
   const requestTwoStepVerification = (challenge: TwoStepChallenge) => {
     setActiveChallenge(challenge);

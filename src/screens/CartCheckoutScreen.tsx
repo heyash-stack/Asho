@@ -60,8 +60,6 @@ export const CartCheckoutScreen: React.FC = () => {
     isSubmittingOrder,
     showToast,
     isPhoneVerified,
-    needsOtpForOrder,
-    requestTwoStepVerification,
     openAccountVerification,
   } = useApp();
 
@@ -380,17 +378,6 @@ export const CartCheckoutScreen: React.FC = () => {
     }
 
     setError('');
-    if (needsOtpForOrder(cleanPhone)) {
-      requestTwoStepVerification({
-        phone: cleanPhone,
-        purpose: 'order',
-        onSuccess: () => {
-          void finalizeOrder(dispatchViaWhatsApp);
-        },
-      });
-      return;
-    }
-
     void finalizeOrder(dispatchViaWhatsApp);
   };
 
