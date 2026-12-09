@@ -50,8 +50,8 @@ export function calculateDistanceDeliveryFee(params: {
 }
 
 /**
- * Resolves the customer's distance in km from the Cafe using either live GPS
- * coordinates (when within 50 km of cafe) or the mapped village coordinates.
+ * Resolves the customer's exact distance in km from the Cafe using live GPS
+ * coordinates (Haversine formula) whenever captured, or mapped village coordinates.
  */
 export function resolveDeliveryDistanceKm(params: {
   cafeCoords?: Coordinates;
@@ -60,9 +60,17 @@ export function resolveDeliveryDistanceKm(params: {
 }): { distanceKm: number; source: 'gps' | 'village' } | null {
   const origin = params.cafeCoords ?? CAFE_FIXED_COORDS;
 
-  if (params.customerGps) {
+  if (
+    params.customerGps &&
+    Number.isFinite(params.customerGps.lat) &&
+    Number.isFinite(params.customerGps.lng) &&
+    params.customerGps.lat >= -90 &&
+    params.customerGps.lat <= 90 &&
+    params.customerGps.lng >= -180 &&
+    params.customerGps.lng <= 180
+  ) {
     const gpsKm = calculateHaversineKm(origin, params.customerGps);
-    if (Number.isFinite(gpsKm) && gpsKm <= 50) {
+    if (Number.isFinite(gpsKm)) {
       return { distanceKm: gpsKm, source: 'gps' };
     }
   }

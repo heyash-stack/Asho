@@ -338,24 +338,14 @@ BEGIN
     RAISE EXCEPTION 'No valid items in order';
   END IF;
 
-  -- 7. Compute Haversine Distance (GPS if valid & within 50 km of cafe, else village coords)
+  -- 7. Compute Haversine Distance (live GPS when valid coordinates are provided, else village coords)
   IF p_customer_lat IS NOT NULL AND p_customer_lng IS NOT NULL
      AND p_customer_lat BETWEEN -90 AND 90
      AND p_customer_lng BETWEEN -180 AND 180 THEN
     v_gps_distance := public.haversine_km(v_cafe_lat, v_cafe_lng, p_customer_lat, p_customer_lng);
-    IF v_gps_distance <= 50 THEN
-      v_distance_km := v_gps_distance;
-      v_target_lat := p_customer_lat;
-      v_target_lng := p_customer_lng;
-    ELSE
-      v_target_lat := v_loc.latitude;
-      v_target_lng := v_loc.longitude;
-      v_distance_km := CASE
-        WHEN v_target_lat IS NOT NULL AND v_target_lng IS NOT NULL
-          THEN public.haversine_km(v_cafe_lat, v_cafe_lng, v_target_lat, v_target_lng)
-        ELSE coalesce(v_loc.distance_km, 1.50)
-      END;
-    END IF;
+    v_distance_km := v_gps_distance;
+    v_target_lat := p_customer_lat;
+    v_target_lng := p_customer_lng;
   ELSE
     v_target_lat := v_loc.latitude;
     v_target_lng := v_loc.longitude;

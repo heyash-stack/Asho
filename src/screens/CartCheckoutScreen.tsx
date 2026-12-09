@@ -27,6 +27,7 @@ import {
   DEFAULT_UPI_ID,
 } from '../utils/upi';
 import { findNearestVillage } from '../utils/distance';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import {
   isValidIndianPhone,
   sanitizePhone,
@@ -81,6 +82,8 @@ export const CartCheckoutScreen: React.FC = () => {
 
   const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
+  const [gpsErrorMsg, setGpsErrorMsg] = useState('');
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
 
   const [checkedProfile, setCheckedProfile] = useState<CustomerProfile | null>(null);
   const [isCheckingEligibility, setIsCheckingEligibility] = useState(false);
@@ -206,35 +209,88 @@ export const CartCheckoutScreen: React.FC = () => {
   );
 
   const handleDetectGpsLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatusMsg('GPS is not supported on this device/browser. Please select your village.');
+    setGpsErrorMsg('');
+    setGpsStatusMsg('');
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setGpsErrorMsg(
+        'Live GPS requires HTTPS (or localhost). Open the app over HTTPS, or select your village from the dropdown.'
+      );
       return;
     }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsErrorMsg('GPS is not supported on this device/browser. Please select your village.');
+      return;
+    }
+
     setIsLocatingGps(true);
-    setGpsStatusMsg('');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setCustomerGpsCoords(coords);
-        if (!checkoutVillageId) {
-          const nearest = findNearestVillage(coords, locations);
-          if (nearest) {
-            setCheckoutVillageId(nearest.id);
-            selectVillage(nearest.id);
-          }
+
+    const onSuccess = (pos: GeolocationPosition) => {
+      const coords = {
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lng: Number(pos.coords.longitude.toFixed(6)),
+      };
+      setCustomerGpsCoords(coords);
+      setGpsAccuracyMeters(
+        Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null
+      );
+
+      if (!checkoutVillageId) {
+        const nearest = findNearestVillage(coords, locations);
+        if (nearest) {
+          setCheckoutVillageId(nearest.id);
+          selectVillage(nearest.id);
         }
-        setGpsStatusMsg('Live GPS location detected for exact distance calculation.');
-        setIsLocatingGps(false);
+      }
+
+      setGpsErrorMsg('');
+      setGpsStatusMsg(
+        `GPS locked at ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` +
+          (Number.isFinite(pos.coords.accuracy) ? ` (±${Math.round(pos.coords.accuracy)}m)` : '')
+      );
+      setIsLocatingGps(false);
+    };
+
+    const handleFinalError = (err: GeolocationPositionError) => {
+      let msg = 'Unable to read GPS location right now. Please select your village from the dropdown.';
+      if (err.code === 1) {
+        if (err.message?.toLowerCase().includes('permissions policy')) {
+          msg = 'Location access was blocked by site permissions policy. Please refresh after deploying the latest build.';
+        } else {
+          msg =
+            'Location permission denied. Please allow Location access in your browser/phone settings and tap Retry.';
+        }
+      } else if (err.code === 2) {
+        msg =
+          'GPS signal unavailable. Turn ON device Location / GPS (or Wi-Fi) and tap Retry, or select your village.';
+      } else if (err.code === 3) {
+        msg =
+          'GPS timed out indoors. Move near a window or turn on Wi-Fi/Location and tap Retry.';
+      }
+      setGpsErrorMsg(msg);
+      setIsLocatingGps(false);
+    };
+
+    // Stage 1: Try high-accuracy satellite GPS first; auto-fallback to faster network/Wi-Fi location if indoors/timed out
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (firstErr) => {
+        if (firstErr.code === 1) {
+          handleFinalError(firstErr);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(onSuccess, handleFinalError, {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: 300000,
+        });
       },
-      (err) => {
-        setGpsStatusMsg(
-          err.code === 1
-            ? 'GPS permission denied. Select your village from the dropdown instead.'
-            : 'Unable to read GPS right now. Select your village from the dropdown.'
-        );
-        setIsLocatingGps(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+      {
+        enableHighAccuracy: true,
+        timeout: 8000,
+        maximumAge: 30000,
+      }
     );
   };
 
@@ -586,7 +642,9 @@ export const CartCheckoutScreen: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setCustomerGpsCoords(null);
+                  setGpsAccuracyMeters(null);
                   setGpsStatusMsg('');
+                  setGpsErrorMsg('');
                 }}
                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1"
               >
@@ -597,24 +655,58 @@ export const CartCheckoutScreen: React.FC = () => {
           </div>
 
           {deliveryQuote && (
-            <div className="rounded-xl bg-[#F0FDF4] border border-green-200 px-3 py-2 text-[11px] font-medium text-[#15803D] flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {deliveryQuote.distanceSource === 'gps' ? 'Live GPS Distance' : 'Village Distance'}:{' '}
-                  <strong>{deliveryQuote.distanceKm.toFixed(2)} km</strong> from {displayCafeName}
+            <div className="rounded-xl bg-[#F0FDF4] border border-green-200 px-3 py-2 text-[11px] font-medium text-[#15803D] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {deliveryQuote.distanceSource === 'gps' ? 'Live GPS Distance' : 'Village Distance'}:{' '}
+                    <strong>{deliveryQuote.distanceKm.toFixed(2)} km</strong> from {displayCafeName}
+                  </span>
                 </span>
-              </span>
-              <span className="font-bold tabular-nums shrink-0">
-                {deliveryQuote.freeDeliveryApplied
-                  ? 'FREE'
-                  : `₹${deliveryQuote.deliveryFee}`}
-              </span>
+                <span className="font-bold tabular-nums shrink-0">
+                  {deliveryQuote.freeDeliveryApplied
+                    ? 'FREE'
+                    : `₹${deliveryQuote.deliveryFee}`}
+                </span>
+              </div>
+              {deliveryQuote.distanceSource === 'gps' && customerGpsCoords && (
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[#166534]/85 pt-0.5">
+                  <span className="font-mono">
+                    {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
+                    {gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''}
+                  </span>
+                  <a
+                    href={buildGoogleMapsUrl(customerGpsCoords.lat, customerGpsCoords.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline font-semibold inline-flex items-center gap-0.5"
+                  >
+                    Verify Pin
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                </div>
+              )}
             </div>
           )}
 
-          {gpsStatusMsg && (
-            <p className="text-[11px] text-[#6B7280]">{gpsStatusMsg}</p>
+          {deliveryQuote?.distanceSource === 'gps' && deliveryQuote.distanceKm > 25 && (
+            <div className="rounded-xl bg-[#FFF7ED] border border-orange-200 px-3 py-2 text-[11px] text-[#9A3412]">
+              Your live GPS is <strong>{deliveryQuote.distanceKm.toFixed(1)} km</strong> away from{' '}
+              {displayCafeName}. If you are ordering for someone in a local village, tap{' '}
+              <strong>Clear GPS</strong> to calculate from the selected village instead.
+            </div>
+          )}
+
+          {gpsErrorMsg && (
+            <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] font-medium text-[#991B1B] flex items-start gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#DC2626]" />
+              <span>{gpsErrorMsg}</span>
+            </div>
+          )}
+
+          {!gpsErrorMsg && gpsStatusMsg && (
+            <p className="text-[11px] text-[#15803D] font-medium">{gpsStatusMsg}</p>
           )}
         </div>
       </section>
