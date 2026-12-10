@@ -24,11 +24,10 @@ import {
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
-import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
-import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import {
   sanitizePrice,
   sanitizeText,
@@ -84,6 +83,7 @@ export const ShopPanelScreen: React.FC = () => {
     saveProduct,
     deleteProduct,
     toggleProductStock,
+    authUser,
     userProfile,
     signOutAuth,
   } = useApp();
@@ -103,9 +103,10 @@ export const ShopPanelScreen: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const isAdmin = userProfile?.role === 'admin';
+  const isAdmin =
+    isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
 
-  // Authoritative store binding from `public.user_profiles.store_id` (admins can switch stores)
+  // Authoritative store binding from `public.profiles.store_id` (admins can switch stores)
   const activeStore = useMemo(() => {
     if (isAdmin) {
       if (selectedStoreId) return stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
@@ -206,18 +207,14 @@ export const ShopPanelScreen: React.FC = () => {
     try {
       let finalImageUrl = formState.existingImageUrl;
       if (selectedFile) {
-        if (isSupabaseConfigured) {
-          const uploaded = await uploadMenuImage(selectedFile, activeStore.id);
-          if (!uploaded.publicUrl) {
-            setFormError(
-              uploaded.errorMessage || 'Image upload blocked by storage security policy.'
-            );
-            return;
-          }
-          finalImageUrl = uploaded.publicUrl;
-        } else {
-          finalImageUrl = previewDataUrl;
+        const uploaded = await uploadMenuImage(selectedFile, activeStore.id);
+        if (!uploaded.publicUrl) {
+          setFormError(
+            uploaded.errorMessage || 'Image upload blocked by storage security policy.'
+          );
+          return;
         }
+        finalImageUrl = uploaded.publicUrl;
       }
 
       const slug = cleanName
@@ -243,7 +240,7 @@ export const ShopPanelScreen: React.FC = () => {
       };
 
       const res = await saveProduct(productPayload);
-      if (isSupabaseConfigured && !res.ok) {
+      if (!res.ok) {
         setFormError(res.errorMessage || 'Unable to save menu item.');
         return;
       }
@@ -278,7 +275,7 @@ export const ShopPanelScreen: React.FC = () => {
             <p className="text-[13px] text-[#6B7280] mt-1 leading-relaxed">
               Your account has <span className="font-mono font-semibold">shop_owner</span> access,
               but no <span className="font-mono font-semibold">store_id</span> is assigned yet in{' '}
-              <span className="font-mono">public.user_profiles</span>. Ask an Admin to link your cafe.
+              <span className="font-mono">public.profiles</span>. Ask an Admin to link your cafe.
             </p>
           </div>
           <button

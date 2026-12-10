@@ -21,6 +21,7 @@ import {
 import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
 import { LOCATIONS as STATIC_LOCATIONS } from '../data/locations';
 import { CAFE_FIXED_COORDS } from '../utils/distance';
+import { isPrimaryAdminEmail } from '../config/cafeLocation';
 import {
   sanitizePhone,
   sanitizeRating,
@@ -78,9 +79,44 @@ interface DbLocationRow {
   sort_order: number;
 }
 
+interface DbCafeRow {
+  id: string;
+  store_id?: string | null;
+  name?: string | null;
+  name_en?: string | null;
+  name_hi?: string | null;
+  area?: string | null;
+  village?: string | null;
+  locality?: string | null;
+  location?: string | null;
+  address?: string | null;
+  address_en?: string | null;
+  address_hi?: string | null;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  phone?: string | null;
+  whatsapp?: string | null;
+  rating?: number | string | null;
+  reviews_count?: number | null;
+  eta_mins?: string | null;
+  prep_time?: string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  lat?: number | string | null;
+  lng?: number | string | null;
+  is_open?: boolean | null;
+  is_active?: boolean | null;
+  status?: string | null;
+  verified?: boolean | null;
+  badge_en?: string | null;
+  badge_hi?: string | null;
+  created_at?: string | null;
+}
+
 interface DbProductRow {
   id: string;
   store_id?: string | null;
+  cafe_id?: string | null;
   category: string;
   name_en: string;
   name_hi: string;
@@ -225,11 +261,43 @@ export function normalizeOrderStatus(raw?: string | null): OrderStatus {
   return 'pending';
 }
 
+export function isChahaChillumCafe(store: Pick<Store, 'id' | 'cafeId' | 'name'>): boolean {
+  const norm = store.name.en.trim().toLowerCase();
+  return (
+    store.id === DEFAULT_CAFE_STORE_ID ||
+    store.cafeId === DEFAULT_CAFE_STORE_ID ||
+    norm.includes('chahachillum') ||
+    norm === 'asho town cafe'
+  );
+}
+
+function extractShortArea(primaryArea?: string | null, fallbackAddress?: string | null): string {
+  const direct = primaryArea?.trim();
+  if (direct) return direct;
+  const addr = fallbackAddress?.trim();
+  if (!addr) return 'Awala Kot';
+  const parts = addr
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const candidate = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+  return candidate.replace(/\s+service\s+area$/i, '').trim() || candidate;
+}
+
+function parseOptionalCoord(val?: number | string | null): number | undefined {
+  if (val === null || val === undefined || val === '') return undefined;
+  const num = Number(val);
+  return Number.isFinite(num) && num !== 0 ? num : undefined;
+}
+
 function mapStoreRow(row: DbStoreRow): Store {
+  const rawEn = row.name_en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : row.name_en;
+  const rawHi = row.name_en === 'Asho Town Cafe' ? 'चाहाचिलम कैफ़े' : row.name_hi;
   return {
     id: row.id,
     category: row.category,
-    name: { en: row.name_en, hi: row.name_hi },
+    name: { en: rawEn, hi: rawHi },
+    area: extractShortArea(null, row.address_en),
     ownerName: row.owner_name,
     ownerEmail: row.owner_email ?? undefined,
     address: { en: row.address_en, hi: row.address_hi },
@@ -239,8 +307,53 @@ function mapStoreRow(row: DbStoreRow): Store {
     reviewsCount: row.reviews_count ?? 0,
     etaMins: row.eta_mins ?? '20 mins',
     distanceByVillage: row.distance_by_village ?? {},
-    latitude: row.latitude ?? CAFE_FIXED_COORDS.lat,
-    longitude: row.longitude ?? CAFE_FIXED_COORDS.lng,
+    latitude: parseOptionalCoord(row.latitude),
+    longitude: parseOptionalCoord(row.longitude),
+    isOpen: row.is_open !== false,
+    verified: row.verified !== false,
+    ...(row.badge_en && row.badge_hi
+      ? { badge: { en: row.badge_en, hi: row.badge_hi } }
+      : {}),
+  };
+}
+
+function mapCafeRow(row: DbCafeRow): Store {
+  const rawName = (row.name_en || row.name || 'Cafe').trim();
+  const normalizedEn = rawName === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : rawName;
+  const normalizedHi = (
+    row.name_hi ||
+    (normalizedEn === 'ChahaChillum Cafe' ? 'चाहाचिलम कैफ़े' : normalizedEn)
+  ).trim();
+  const shortArea = extractShortArea(
+    row.area || row.village || row.locality || row.location,
+    row.address_en || row.address
+  );
+  const addressEn = (row.address_en || row.address || shortArea || 'Awala Kot').trim();
+  const addressHi = (row.address_hi || row.address || shortArea || 'अवला कोट').trim();
+  const parsedRating = Number(row.rating);
+  const safeRating =
+    Number.isFinite(parsedRating) && parsedRating > 0 && parsedRating <= 5 ? parsedRating : 4.8;
+  const cleanPhone = sanitizePhone(row.phone || '') || '7037313650';
+  const cleanWhatsapp =
+    (row.whatsapp || '').replace(/\D/g, '') || `91${cleanPhone}`;
+
+  return {
+    id: String(row.store_id || row.id),
+    cafeId: String(row.id),
+    category: 'cafe',
+    name: { en: normalizedEn, hi: normalizedHi },
+    area: shortArea,
+    ownerName: row.owner_name?.trim() || 'Cafe Partner',
+    ownerEmail: row.owner_email?.trim() || undefined,
+    address: { en: addressEn, hi: addressHi },
+    phone: cleanPhone,
+    whatsapp: cleanWhatsapp,
+    rating: safeRating,
+    reviewsCount: row.reviews_count ?? 0,
+    etaMins: row.eta_mins?.trim() || row.prep_time?.trim() || '20 mins',
+    distanceByVillage: {},
+    latitude: parseOptionalCoord(row.latitude ?? row.lat),
+    longitude: parseOptionalCoord(row.longitude ?? row.lng),
     isOpen: row.is_open !== false,
     verified: row.verified !== false,
     ...(row.badge_en && row.badge_hi
@@ -272,7 +385,7 @@ function mapLocationRow(row: DbLocationRow): Village {
 function mapProductRow(row: DbProductRow): Product {
   return {
     id: row.id,
-    storeId: row.store_id || DEFAULT_CAFE_STORE_ID,
+    storeId: row.store_id || row.cafe_id || DEFAULT_CAFE_STORE_ID,
     category: row.category || 'Snacks',
     name: { en: row.name_en, hi: row.name_hi },
     unit: { en: row.unit_en, hi: row.unit_hi },
@@ -426,57 +539,100 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
 }
 
 /**
- * Fetches the authenticated user's authoritative database role from `public.user_profiles`.
- * Never trusts client-side state or JWT metadata alone.
+ * Fetches the authenticated user's row from `public.profiles` by `id`, or creates it
+ * with `role: 'customer'` (or `'admin'` if email is `ashisharya9611@gmail.com`) if missing.
  */
-export async function fetchMyUserProfile(userId: string): Promise<UserProfile | null> {
-  if (!supabase || !userId) return null;
+export async function fetchMyUserProfile(user: {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  user_metadata?: Record<string, unknown>;
+}): Promise<UserProfile | null> {
+  if (!supabase || !user?.id) return null;
 
+  const isAdminEmail = isPrimaryAdminEmail(user.email);
+  const metaName =
+    typeof user.user_metadata?.full_name === 'string'
+      ? sanitizeText(user.user_metadata.full_name, 80)
+      : null;
+  const rawPhone =
+    user.phone ||
+    (typeof user.user_metadata?.phone === 'string' ? user.user_metadata.phone : '');
+  const cleanPhone = sanitizePhone(rawPhone);
+
+  const selectCols =
+    'id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at';
+
+  // 1. Read directly from `public.profiles`
   const { data, error } = await supabase
-    .from('user_profiles')
-    .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
-    .eq('id', userId)
+    .from('profiles')
+    .select(selectCols)
+    .eq('id', user.id)
     .maybeSingle();
 
-  if (error) {
-    // Fallback if feature_updates_v2.sql columns haven't been run yet
-    const fallbackRes = await supabase
-      .from('user_profiles')
-      .select('id, email, phone, role, store_id, delivery_partner_id')
-      .eq('id', userId)
+  if (!error) {
+    if (data) {
+      const mapped = mapUserProfileRow(data as DbUserProfileRow);
+      return isAdminEmail ? { ...mapped, role: 'admin' } : mapped;
+    }
+
+    // Row missing in `public.profiles` -> insert it automatically with `role: 'customer'` (or `'admin'` for primary admin)
+    const defaultRole: UserRole = isAdminEmail ? 'admin' : 'customer';
+    const { data: created, error: insertErr } = await supabase
+      .from('profiles')
+      .upsert(
+        {
+          id: user.id,
+          email: user.email?.trim().toLowerCase() ?? null,
+          full_name: metaName || null,
+          phone: cleanPhone.length === 10 ? cleanPhone : null,
+          role: defaultRole,
+          cod_enabled: false,
+          free_delivery_enabled: false,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .select(selectCols)
       .maybeSingle();
 
-    if (fallbackRes.error || !fallbackRes.data) {
-      return {
-        id: userId,
-        role: 'customer',
-        codEnabled: false,
-        freeDeliveryEnabled: false,
-      };
+    if (!insertErr && created) {
+      const mapped = mapUserProfileRow(created as DbUserProfileRow);
+      return isAdminEmail ? { ...mapped, role: 'admin' } : mapped;
     }
 
     return {
-      id: fallbackRes.data.id as string,
-      email: (fallbackRes.data.email as string | null) ?? null,
-      phone: (fallbackRes.data.phone as string | null) ?? null,
-      role: ((fallbackRes.data.role as UserRole) || 'customer'),
-      storeId: (fallbackRes.data.store_id as string | null) ?? null,
-      deliveryPartnerId: (fallbackRes.data.delivery_partner_id as string | null) ?? null,
+      id: user.id,
+      email: user.email ?? null,
+      fullName: metaName,
+      phone: cleanPhone.length === 10 ? cleanPhone : null,
+      role: defaultRole,
       codEnabled: false,
       freeDeliveryEnabled: false,
     };
   }
 
-  if (!data) {
-    return {
-      id: userId,
-      role: 'customer',
-      codEnabled: false,
-      freeDeliveryEnabled: false,
-    };
+  // Transitional lookup on legacy `public.user_profiles` ONLY if `public.profiles` table hasn't been created yet
+  const legacyRes = await supabase
+    .from('user_profiles')
+    .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (!legacyRes.error && legacyRes.data) {
+    const mapped = mapUserProfileRow(legacyRes.data as DbUserProfileRow);
+    return isAdminEmail ? { ...mapped, role: 'admin' } : mapped;
   }
 
-  return mapUserProfileRow(data as DbUserProfileRow);
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    fullName: metaName,
+    phone: cleanPhone.length === 10 ? cleanPhone : null,
+    role: isAdminEmail ? 'admin' : 'customer',
+    codEnabled: false,
+    freeDeliveryEnabled: false,
+  };
 }
 
 export interface CafeMvpBootstrap {
@@ -494,16 +650,55 @@ export interface CafeMvpBootstrap {
 }
 
 /**
- * Loads role-scoped Cafe MVP data from Supabase (enforced by strict RLS).
- * Explicitly omits any secret/passcode columns from SELECT projections.
+ * Fetches all active/approved rows from `public.cafes` ordered by `created_at` ascending.
+ */
+export async function fetchActiveCafesFromSupabase(): Promise<Store[] | null> {
+  if (!supabase) return null;
+
+  let { data, error } = await supabase
+    .from('cafes')
+    .select('*')
+    .eq('is_active', true)
+    .order('created_at', { ascending: true });
+
+  // If `public.cafes` uses `status` instead of `is_active`, retry without `.eq('is_active', true)`
+  if (error && error.message.toLowerCase().includes('is_active')) {
+    const retry = await supabase
+      .from('cafes')
+      .select('*')
+      .order('created_at', { ascending: true });
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error || !data) return null;
+
+  const activeRows = (data as DbCafeRow[]).filter((row) => {
+    if (row.is_active === false) return false;
+    if (row.status) {
+      const st = String(row.status).trim().toLowerCase();
+      if (['pending', 'rejected', 'inactive', 'disabled', 'suspended'].includes(st)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  return activeRows.map(mapCafeRow);
+}
+
+/**
+ * Loads live role-scoped data strictly from Supabase tables (`locations`, `cafes`, `stores`,
+ * `menu_items`, `orders`, `partner_registrations`, `profiles`, `delivery_partners`, `customers`, `app_settings`).
  */
 export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   if (!supabase) return null;
 
   const [
     locRes,
+    cafesFromTable,
     storeRes,
-    prodRes,
+    menuRes,
     dpRes,
     custRes,
     ratingRes,
@@ -517,13 +712,14 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .select('*')
       .eq('is_active', true)
       .order('sort_order', { ascending: true }),
+    fetchActiveCafesFromSupabase(),
     supabase
       .from('stores')
       .select(
         'id, category, name_en, name_hi, owner_name, owner_email, address_en, address_hi, phone, whatsapp, rating, reviews_count, eta_mins, distance_by_village, is_open, verified, badge_en, badge_hi'
       )
       .order('created_at', { ascending: true }),
-    supabase.from('products').select('*').order('created_at', { ascending: true }),
+    supabase.from('menu_items').select('*').order('created_at', { ascending: true }),
     supabase
       .from('delivery_partners')
       .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
@@ -541,8 +737,8 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .limit(100),
     supabase.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
     supabase
-      .from('user_profiles')
-      .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
+      .from('profiles')
+      .select('id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
       .order('created_at', { ascending: false }),
     supabase
       .from('partner_registrations')
@@ -550,36 +746,86 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .order('created_at', { ascending: false }),
   ]);
 
-  const mappedStores =
+  // If `menu_items` hasn't been created yet on Supabase, query live `products` table instead
+  let dbMenuRaw: DbProductRow[] | null =
+    !menuRes.error && menuRes.data ? (menuRes.data as DbProductRow[]) : null;
+  if (menuRes.error) {
+    const legacyProdRes = await supabase
+      .from('products')
+      .select('*')
+      .order('created_at', { ascending: true });
+    if (!legacyProdRes.error && legacyProdRes.data) {
+      dbMenuRaw = (legacyProdRes.data as DbProductRow[]).filter(
+        (p) =>
+          Boolean(p.store_id || p.cafe_id) ||
+          p.id.startsWith('cafe-') ||
+          !['kirana', 'medicines', 'fashion'].includes(p.category)
+      );
+    }
+  }
+
+  // If `profiles` table hasn't been created yet, query live `user_profiles` table instead
+  let dbProfilesRaw: DbUserProfileRow[] | null =
+    !profilesRes.error && profilesRes.data ? (profilesRes.data as DbUserProfileRow[]) : null;
+  if (profilesRes.error) {
+    const legacyProfilesRes = await supabase
+      .from('user_profiles')
+      .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
+      .order('created_at', { ascending: false });
+    if (!legacyProfilesRes.error && legacyProfilesRes.data) {
+      dbProfilesRaw = legacyProfilesRes.data as DbUserProfileRow[];
+    }
+  }
+
+  const mappedLegacyStores =
     !storeRes.error && storeRes.data && storeRes.data.length > 0
       ? (storeRes.data as DbStoreRow[]).map(mapStoreRow)
       : null;
 
+  // Prefer live active rows from `public.cafes` (ordered by `created_at` ascending),
+  // preserving `ChahaChillum Cafe` if it resides in `public.stores` and hasn't been inserted into `public.cafes` yet.
+  let resolvedCafes: Store[] | null = null;
+  if (cafesFromTable && cafesFromTable.length > 0) {
+    const enriched = cafesFromTable.map((cafe) => {
+      const storeMatch = mappedLegacyStores?.find(
+        (st) =>
+          st.id === cafe.id ||
+          st.name.en.trim().toLowerCase() === cafe.name.en.trim().toLowerCase()
+      );
+      if (!storeMatch) return cafe;
+      return {
+        ...storeMatch,
+        ...cafe,
+        id: cafe.id || storeMatch.id,
+        area: cafe.area || storeMatch.area,
+        isOpen: cafe.isOpen && storeMatch.isOpen,
+        latitude: cafe.latitude ?? storeMatch.latitude,
+        longitude: cafe.longitude ?? storeMatch.longitude,
+      };
+    });
+
+    const hasDefaultCafe = enriched.some(isChahaChillumCafe);
+    if (!hasDefaultCafe && mappedLegacyStores) {
+      const chahaFromStores = mappedLegacyStores.find(isChahaChillumCafe);
+      resolvedCafes = chahaFromStores ? [chahaFromStores, ...enriched] : enriched;
+    } else {
+      resolvedCafes = enriched;
+    }
+  } else if (mappedLegacyStores) {
+    const cafeOnly = mappedLegacyStores.filter((s) => s.category === 'cafe');
+    resolvedCafes = cafeOnly.length > 0 ? cafeOnly : mappedLegacyStores;
+  }
+
   const storeLookup: Record<string, Store> = {};
-  (mappedStores ?? []).forEach((s) => {
+  (resolvedCafes ?? []).forEach((s) => {
     storeLookup[s.id] = s;
+    if (s.cafeId) storeLookup[s.cafeId] = s;
   });
 
   const dbLocations =
     !locRes.error && locRes.data && locRes.data.length > 0
       ? (locRes.data as DbLocationRow[])
       : null;
-
-  const dbProductsRaw =
-    !prodRes.error && prodRes.data && prodRes.data.length > 0
-      ? (prodRes.data as DbProductRow[])
-      : null;
-
-  const cafeProducts = dbProductsRaw
-    ? dbProductsRaw
-        .filter(
-          (p) =>
-            Boolean(p.store_id) ||
-            p.id.startsWith('cafe-') ||
-            !['kirana', 'medicines', 'fashion'].includes(p.category)
-        )
-        .map(mapProductRow)
-    : null;
 
   const settingsRow = !settingsRes.error && settingsRes.data
     ? (settingsRes.data as DbAppSettingsRow)
@@ -588,8 +834,8 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   return {
     locations: dbLocations ? dbLocations.map(mapLocationRow) : null,
     defaultLocationId: dbLocations?.find((l) => l.is_default)?.id ?? dbLocations?.[0]?.id ?? null,
-    stores: mappedStores,
-    products: cafeProducts && cafeProducts.length > 0 ? cafeProducts : null,
+    stores: resolvedCafes,
+    products: dbMenuRaw ? dbMenuRaw.map(mapProductRow) : null,
     deliveryPartners:
       !dpRes.error && dpRes.data
         ? (dpRes.data as DbDeliveryPartnerRow[]).map(mapDeliveryPartnerRow)
@@ -615,10 +861,7 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
           cafeLng: Number(settingsRow.cafe_longitude ?? CAFE_FIXED_COORDS.lng),
         }
       : null,
-    userProfiles:
-      !profilesRes.error && profilesRes.data
-        ? (profilesRes.data as DbUserProfileRow[]).map(mapUserProfileRow)
-        : null,
+    userProfiles: dbProfilesRaw ? dbProfilesRaw.map(mapUserProfileRow) : null,
     partnerRegistrations:
       !regsRes.error && regsRes.data
         ? (regsRes.data as DbPartnerRegistrationRow[]).map(mapPartnerRegistrationRow)
@@ -1028,27 +1271,30 @@ export async function toggleStoreOpenInSupabase(
 export async function upsertProductInSupabase(
   product: Product
 ): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!supabase) return { ok: false };
-  const { error } = await supabase.from('products').upsert(
-    {
-      id: product.id,
-      store_id: product.storeId || DEFAULT_CAFE_STORE_ID,
-      category: sanitizeText(product.category, 40),
-      name_en: sanitizeText(product.name.en, 80),
-      name_hi: sanitizeText(product.name.hi, 80),
-      unit_en: sanitizeText(product.unit.en, 60),
-      unit_hi: sanitizeText(product.unit.hi, 60),
-      price: Math.max(1, Math.round(product.price)),
-      mrp: Math.max(1, Math.round(product.mrp)),
-      emoji: product.emoji.slice(0, 4),
-      image_url: sanitizeSafeImageUrl(product.imageUrl) ?? null,
-      bg_tint: product.bgTint,
-      is_bestseller: Boolean(product.isBestseller),
-      in_stock: product.inStock !== false,
-      search_keywords: product.searchKeywords.map((k) => sanitizeText(k, 40)).filter(Boolean),
-    },
-    { onConflict: 'id' }
-  );
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+  const row = {
+    id: product.id,
+    store_id: product.storeId || DEFAULT_CAFE_STORE_ID,
+    category: sanitizeText(product.category, 40),
+    name_en: sanitizeText(product.name.en, 80),
+    name_hi: sanitizeText(product.name.hi, 80),
+    unit_en: sanitizeText(product.unit.en, 60),
+    unit_hi: sanitizeText(product.unit.hi, 60),
+    price: Math.max(1, Math.round(product.price)),
+    mrp: Math.max(1, Math.round(product.mrp)),
+    emoji: product.emoji.slice(0, 4),
+    image_url: sanitizeSafeImageUrl(product.imageUrl) ?? null,
+    bg_tint: product.bgTint,
+    is_bestseller: Boolean(product.isBestseller),
+    in_stock: product.inStock !== false,
+    search_keywords: product.searchKeywords.map((k) => sanitizeText(k, 40)).filter(Boolean),
+  };
+
+  let { error } = await supabase.from('menu_items').upsert(row, { onConflict: 'id' });
+  if (error && error.message.toLowerCase().includes('menu_items')) {
+    const legacy = await supabase.from('products').upsert(row, { onConflict: 'id' });
+    error = legacy.error;
+  }
   return { ok: !error, errorMessage: error?.message };
 }
 
@@ -1056,19 +1302,30 @@ export async function toggleProductStockInSupabase(
   productId: string,
   inStock: boolean
 ): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!supabase) return { ok: false };
-  const { error } = await supabase
-    .from('products')
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+  let { error } = await supabase
+    .from('menu_items')
     .update({ in_stock: inStock })
     .eq('id', productId);
+  if (error && error.message.toLowerCase().includes('menu_items')) {
+    const legacy = await supabase
+      .from('products')
+      .update({ in_stock: inStock })
+      .eq('id', productId);
+    error = legacy.error;
+  }
   return { ok: !error, errorMessage: error?.message };
 }
 
 export async function deleteProductInSupabase(
   productId: string
 ): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!supabase) return { ok: false };
-  const { error } = await supabase.from('products').delete().eq('id', productId);
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+  let { error } = await supabase.from('menu_items').delete().eq('id', productId);
+  if (error && error.message.toLowerCase().includes('menu_items')) {
+    const legacy = await supabase.from('products').delete().eq('id', productId);
+    error = legacy.error;
+  }
   return { ok: !error, errorMessage: error?.message };
 }
 

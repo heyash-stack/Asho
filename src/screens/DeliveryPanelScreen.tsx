@@ -19,7 +19,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { Order } from '../types';
 import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
-import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -57,9 +57,10 @@ export const DeliveryPanelScreen: React.FC = () => {
   const [ratingError, setRatingError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const isAdmin = userProfile?.role === 'admin';
+  const isAdmin =
+    isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
 
-  // Authoritative delivery partner binding from `public.user_profiles.delivery_partner_id`
+  // Authoritative delivery partner binding from `public.profiles.delivery_partner_id`
   const partner = useMemo(() => {
     if (userProfile?.deliveryPartnerId) {
       return deliveryPartners.find((p) => p.id === userProfile.deliveryPartnerId) ?? null;
@@ -153,7 +154,7 @@ export const DeliveryPanelScreen: React.FC = () => {
             <p className="text-[13px] text-[#6B7280] mt-1 leading-relaxed">
               Your account has <span className="font-mono font-semibold">delivery_partner</span>{' '}
               role, but no <span className="font-mono font-semibold">delivery_partner_id</span> is
-              linked in <span className="font-mono">public.user_profiles</span> yet. Ask Admin to
+              linked in <span className="font-mono">public.profiles</span> yet. Ask Admin to
               link your rider profile.
             </p>
           </div>

@@ -31,7 +31,6 @@ import {
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
-import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
@@ -231,16 +230,12 @@ export const AdminScreen: React.FC = () => {
     try {
       let imageUrl = menuDraft.existingImageUrl || undefined;
       if (menuFile) {
-        if (isSupabaseConfigured) {
-          const uploaded = await uploadMenuImage(menuFile, menuDraft.storeId || activeCafeStore.id);
-          if (!uploaded.publicUrl) {
-            setMenuError(uploaded.errorMessage || 'Image upload rejected by storage policy.');
-            return;
-          }
-          imageUrl = uploaded.publicUrl;
-        } else {
-          imageUrl = menuPreview;
+        const uploaded = await uploadMenuImage(menuFile, menuDraft.storeId || activeCafeStore.id);
+        if (!uploaded.publicUrl) {
+          setMenuError(uploaded.errorMessage || 'Image upload rejected by storage policy.');
+          return;
         }
+        imageUrl = uploaded.publicUrl;
       }
 
       const slug = cleanName
@@ -264,7 +259,7 @@ export const AdminScreen: React.FC = () => {
       };
 
       const res = await saveProduct(prod);
-      if (isSupabaseConfigured && !res.ok) {
+      if (!res.ok) {
         setMenuError(res.errorMessage || 'Unable to save menu item.');
         return;
       }
@@ -812,7 +807,7 @@ export const AdminScreen: React.FC = () => {
                   <p className="text-[11px] text-[#6B7280]">
                     Cafe owners sign in via Supabase Auth; link their role and{' '}
                     <span className="font-mono">store_id</span> in{' '}
-                    <span className="font-mono">public.user_profiles</span>.
+                    <span className="font-mono">public.profiles</span>.
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <input
@@ -1121,7 +1116,7 @@ export const AdminScreen: React.FC = () => {
                 Riders authenticate via Supabase Auth; assign{' '}
                 <span className="font-mono">delivery_partner</span> role and{' '}
                 <span className="font-mono">delivery_partner_id</span> in{' '}
-                <span className="font-mono">public.user_profiles</span>.
+                <span className="font-mono">public.profiles</span>.
               </p>
               {dpError && <p className="text-[12px] text-[#991B1B]">{dpError}</p>}
               <button
@@ -1208,7 +1203,7 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
 
-            {/* Registered Auth Users (`public.user_profiles`) — Per-User COD & Free Delivery Toggles */}
+            {/* Registered Auth Users (`public.profiles`) — Per-User COD & Free Delivery Toggles */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-heading text-[15px] font-bold text-[#111827]">

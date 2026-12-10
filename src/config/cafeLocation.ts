@@ -22,6 +22,15 @@ export const DEFAULT_CAFE_COORDS: Coordinates = {
 };
 
 /**
+ * Primary Admin email guaranteed full `/admin` access alongside `profiles.role === 'admin'`.
+ */
+export const PRIMARY_ADMIN_EMAIL = 'ashisharya9611@gmail.com';
+
+export function isPrimaryAdminEmail(email?: string | null): boolean {
+  return Boolean(email && email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL);
+}
+
+/**
  * Generates a universal Google Maps link opening a pin at the given coordinates.
  */
 export function buildGoogleMapsUrl(lat: number, lng: number): string {

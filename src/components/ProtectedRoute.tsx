@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, Lock, LogOut, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { UserRole } from '../types';
+import { isPrimaryAdminEmail } from '../config/cafeLocation';
 
 interface ProtectedRouteProps {
   allowedRoles: UserRole[];
@@ -13,7 +14,7 @@ interface ProtectedRouteProps {
 /**
  * Role-Based Access Control (RBAC) Route Guard.
  * Verifies authentication via Supabase Auth AND checks the authoritative role
- * loaded from `public.user_profiles` (never client-side sessionStorage or passcodes).
+ * loaded from `public.profiles` (never client-side sessionStorage or passcodes).
  */
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRoles,
@@ -88,9 +89,11 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  // 2. Authenticated user whose database role is NOT permitted -> 403 Access Denied
-  const currentRole: UserRole = userProfile?.role ?? 'customer';
-  if (!allowedRoles.includes(currentRole)) {
+  // 2. Grant full admin access if email is `ashisharya9611@gmail.com` OR `profiles.role === 'admin'`
+  const isAdmin =
+    isPrimaryAdminEmail(authUser.email) || userProfile?.role === 'admin';
+  const currentRole: UserRole = isAdmin ? 'admin' : userProfile?.role ?? 'customer';
+  if (!isAdmin && !allowedRoles.includes(currentRole)) {
     return (
       <div className="min-h-screen flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-md card-surface rounded-2xl p-6 space-y-4">

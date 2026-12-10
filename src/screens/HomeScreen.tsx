@@ -12,7 +12,10 @@ import {
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
+import { isChahaChillumCafe } from '../lib/supabaseService';
 import { findNearestVillage } from '../utils/distance';
+import { Store } from '../types';
 
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
   pending: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
@@ -37,6 +40,7 @@ export const HomeScreen: React.FC = () => {
     selectCafeStore,
     activeCafeCoords,
     products,
+    isLoadingCatalog,
     selectedVillageId,
     hasChosenVillage,
     currentVillage,
@@ -54,9 +58,13 @@ export const HomeScreen: React.FC = () => {
   const cafeProducts = useMemo(() => {
     const inStock = products.filter((p) => p.inStock !== false);
     if (stores.length <= 1) return inStock;
-    const matched = inStock.filter((p) => p.storeId === activeCafeStore.id);
-    return matched.length > 0 ? matched : inStock;
-  }, [products, stores.length, activeCafeStore.id]);
+    return inStock.filter(
+      (p) =>
+        p.storeId === activeCafeStore.id ||
+        (activeCafeStore.cafeId && p.storeId === activeCafeStore.cafeId) ||
+        (isChahaChillumCafe(activeCafeStore) && p.storeId === DEFAULT_CAFE_STORE_ID)
+    );
+  }, [products, stores.length, activeCafeStore]);
 
   const menuTabs = useMemo(() => {
     const cats = Array.from(new Set(cafeProducts.map((p) => p.category)));
@@ -82,6 +90,19 @@ export const HomeScreen: React.FC = () => {
       : en;
 
   const displayCafeName = formatStoreName(activeCafeStore.name.en, activeCafeStore.name.hi);
+
+  const getShortArea = (st: Store) => {
+    if (st.area?.trim()) return st.area.trim();
+    const raw = st.address[lang] || st.address.en || 'Awala Kot';
+    const parts = raw
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return (parts.length > 1 ? parts[parts.length - 1] : parts[0]).replace(
+      /\s+service\s+area$/i,
+      ''
+    );
+  };
 
   const handleAutoDetectGps = () => {
     if (typeof window !== 'undefined' && !window.isSecureContext) {
@@ -255,48 +276,81 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
-      {/* Active Cafes Switcher (Displayed when more than 1 active cafe exists) */}
-      {stores.length > 1 && (
-        <section className="space-y-2">
-          <p className="text-[12px] font-bold text-[#111827]">
-            {lang === 'hi' ? 'उपलब्ध कैफ़े चुनें' : 'Active Cafes'} ({stores.length})
-          </p>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {stores.map((st) => {
-              const selected = st.id === activeCafeStore.id;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => {
-                    selectCafeStore(st.id);
-                    setSelectedCat('All');
-                  }}
-                  className={`shrink-0 px-3.5 py-2 rounded-xl border text-left transition ${
-                    selected
-                      ? 'bg-[#111827] text-white border-[#111827]'
-                      : 'bg-white text-[#111827] border-[#E8ECF0] hover:border-[#EA580C]/40'
-                  }`}
-                >
-                  <p className="text-[12px] font-bold leading-tight">
-                    {formatStoreName(st.name.en, st.name.hi)}
-                  </p>
-                  <p
-                    className={`text-[10px] mt-0.5 ${
-                      selected ? 'text-slate-300' : st.isOpen ? 'text-[#15803D]' : 'text-[#991B1B]'
+      {/* Compact Approved Cafes Switcher Strip + Single Featured Cafe Card */}
+      <section className="space-y-2.5">
+        {stores.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5 px-0.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] flex items-center gap-1.5">
+                <span>
+                  {stores.length > 1
+                    ? lang === 'hi'
+                      ? 'अन्य कैफ़े'
+                      : 'More Cafes'
+                    : lang === 'hi'
+                    ? 'सक्रिय कैफ़े'
+                    : 'Approved Cafes'}
+                </span>
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded-full bg-[#FFF7ED] text-[#C2410C] text-[10px] font-bold tabular-nums">
+                  {stores.length}
+                </span>
+              </p>
+              {stores.length > 1 && (
+                <span className="text-[10px] font-medium text-[#6B7280]">
+                  {lang === 'hi' ? 'बदलने के लिए टैप करें' : 'Tap to switch'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {stores.map((st) => {
+                const selected = st.id === activeCafeStore.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      selectCafeStore(st.id);
+                      setSelectedCat('All');
+                    }}
+                    className={`shrink-0 h-[48px] max-w-[215px] px-3 rounded-xl border flex items-center gap-2.5 text-left transition ${
+                      selected
+                        ? 'bg-[#111827] text-white border-[#111827] shadow-[0_2px_8px_rgba(17,24,39,0.14)]'
+                        : 'bg-white text-[#111827] border-[#E8ECF0] hover:border-[#EA580C]/50 shadow-[0_1px_3px_rgba(0,0,0,0.03)]'
                     }`}
                   >
-                    {st.isOpen ? '● Open' : '● Closed'} • {st.rating.toFixed(1)}★
-                  </p>
-                </button>
-              );
-            })}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-heading text-[12px] font-bold leading-tight truncate">
+                        {formatStoreName(st.name.en, st.name.hi)}
+                      </p>
+                      <p
+                        className={`text-[10px] leading-tight truncate mt-0.5 ${
+                          selected ? 'text-slate-300' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {getShortArea(st)}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                        selected
+                          ? 'bg-[#15803D] text-white'
+                          : 'bg-[#F0FDF4] text-[#15803D] border border-green-200/70'
+                      }`}
+                    >
+                      {st.rating.toFixed(1)}
+                      <Star className="w-2.5 h-2.5 fill-current" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </section>
-      )}
+        )}
 
-      {/* Realistic Restaurant-Style Hero Cafe Card ("ChahaChillum Cafe") */}
-      <section className="card-surface rounded-2xl overflow-hidden">
+        {/* Realistic Restaurant-Style Featured Cafe Card */}
+        <div className="card-surface rounded-2xl overflow-hidden">
         <Link to="/menu" className="block relative h-36 bg-[#291C15] overflow-hidden group">
           <svg
             viewBox="0 0 480 180"
@@ -341,10 +395,16 @@ export const HomeScreen: React.FC = () => {
           </div>
 
           <div className="absolute bottom-3 left-3.5 right-24 text-white">
-            <p className="text-[11px] font-medium text-orange-200">
-              {lang === 'hi' ? 'गरमा-गरम चाय • मोमोज़ • स्नैक्स' : 'Kulhad Chai • Momos • Fast Food'}
+            <p className="text-[11px] font-medium text-orange-200 truncate">
+              {activeCafeStore.badge?.[lang]
+                ? activeCafeStore.badge[lang]
+                : isChahaChillumCafe(activeCafeStore)
+                ? lang === 'hi'
+                  ? 'गरमा-गरम चाय • मोमोज़ • स्नैक्स'
+                  : 'Kulhad Chai • Momos • Fast Food'
+                : `${getShortArea(activeCafeStore)} • ${lang === 'hi' ? 'ताज़ा कैफ़े मेन्यू' : 'Fresh Cafe Menu'}`}
             </p>
-            <h1 className="font-heading text-[20px] font-extrabold leading-tight tracking-tight mt-0.5">
+            <h1 className="font-heading text-[20px] font-extrabold leading-tight tracking-tight mt-0.5 truncate">
               {displayCafeName}
             </h1>
           </div>
@@ -400,6 +460,7 @@ export const HomeScreen: React.FC = () => {
             </a>
           </div>
         </div>
+        </div>
       </section>
 
       {!activeCafeStore.isOpen && (
@@ -442,9 +503,20 @@ export const HomeScreen: React.FC = () => {
         </div>
 
         <div className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">
-          {displayedProducts.map((prod) => (
-            <ProductCard key={prod.id} product={prod} />
-          ))}
+          {isLoadingCatalog && displayedProducts.length === 0 ? (
+            <div className="py-10 px-4 text-center text-[#6B7280] text-[13px] flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#EA580C]" />
+              <span>{lang === 'hi' ? 'मेन्यू लोड हो रहा है...' : 'Loading live menu...'}</span>
+            </div>
+          ) : displayedProducts.length === 0 ? (
+            <div className="py-10 px-4 text-center text-[#6B7280] text-[13px]">
+              {lang === 'hi'
+                ? `${displayCafeName} के लिए अभी कोई मेन्यू आइटम उपलब्ध नहीं है।`
+                : `No menu items available for ${displayCafeName} yet.`}
+            </div>
+          ) : (
+            displayedProducts.map((prod) => <ProductCard key={prod.id} product={prod} />)
+          )}
         </div>
       </section>
     </div>

@@ -93,8 +93,10 @@ export interface Village {
 
 export interface Store {
   id: string;
+  cafeId?: string;
   category: string;
   name: BilingualText;
+  area?: string;
   ownerName: string;
   ownerEmail?: string;
   address: BilingualText;

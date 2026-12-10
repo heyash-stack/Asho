@@ -29,10 +29,8 @@ import {
   LOCATIONS as FALLBACK_LOCATIONS,
 } from '../data/locations';
 import {
-  DEFAULT_CAFE_PRODUCTS,
   DEFAULT_CAFE_STORE_ID,
   DEFAULT_CAFE_STORES,
-  DEFAULT_DELIVERY_PARTNERS,
 } from '../data/cafeCatalog';
 import { supabase } from '../lib/supabase';
 import {
@@ -47,6 +45,7 @@ import {
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
+  isChahaChillumCafe,
   mapDbOrderRow,
   normalizeOrderStatus,
   reviewPartnerRegistrationInSupabase,
@@ -274,14 +273,6 @@ const STORAGE_KEYS = {
   lang: 'asho_lang_v1',
   village: 'asho_village_v1',
   cart: 'asho_cafe_cart_v2',
-  orders: 'asho_cafe_orders_v2',
-  stores: 'asho_cafe_stores_v2',
-  products: 'asho_cafe_products_v2',
-  partners: 'asho_cafe_partners_v2',
-  customers: 'asho_cafe_customers_v2',
-  ratings: 'asho_cafe_ratings_v2',
-  appSettings: 'asho_app_settings_v3',
-  partnerRegs: 'asho_partner_regs_v2',
   customerInfo: 'asho_customer_v1',
   security: 'asho_security_v1',
 };
@@ -337,33 +328,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const navigate = useNavigate();
 
   const [locations, setLocations] = useState<Village[]>(FALLBACK_LOCATIONS);
-  const [stores, setStores] = useState<Store[]>(() =>
-    safeRead<Store[]>(STORAGE_KEYS.stores, DEFAULT_CAFE_STORES)
-  );
-  const [products, setProducts] = useState<Product[]>(() =>
-    safeRead<Product[]>(STORAGE_KEYS.products, DEFAULT_CAFE_PRODUCTS)
-  );
-  const [deliveryPartners, setDeliveryPartners] = useState<DeliveryPartner[]>(() =>
-    safeRead<DeliveryPartner[]>(STORAGE_KEYS.partners, DEFAULT_DELIVERY_PARTNERS)
-  );
-  const [customers, setCustomers] = useState<CustomerProfile[]>(() =>
-    safeRead<CustomerProfile[]>(STORAGE_KEYS.customers, [])
-  );
+  // Strict live Supabase state — zero local dummy storage fallbacks for DB tables
+  const [stores, setStores] = useState<Store[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [deliveryPartners, setDeliveryPartners] = useState<DeliveryPartner[]>([]);
+  const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
-  const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>(() =>
-    safeRead<PartnerRegistration[]>(STORAGE_KEYS.partnerRegs, [])
-  );
-  const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>(() =>
-    safeRead<CustomerRating[]>(STORAGE_KEYS.ratings, [])
-  );
-  const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
-    ...DEFAULT_APP_SETTINGS,
-    ...safeRead<Partial<AppSettings>>(STORAGE_KEYS.appSettings, {}),
-  }));
+  const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
+  const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [customerGpsCoords, setCustomerGpsCoords] = useState<Coordinates | null>(null);
   const [defaultLocationId, setDefaultLocationId] = useState<string>(FALLBACK_DEFAULT_LOCATION_ID);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
-  const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>('local');
+  const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>(
+    supabase ? 'supabase' : 'local'
+  );
 
   const [lang, setLangState] = useState<Language>(() => safeRead<Language>(STORAGE_KEYS.lang, 'en'));
   const [storedVillage, setStoredVillage] = useState<string | null>(() => {
@@ -406,25 +385,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     storesRef.current = stores;
   }, [stores]);
 
+  const hasUserSelectedCafeRef = useRef(false);
+
   const storeLookup = useMemo(() => {
     const map: Record<string, Store> = {};
     stores.forEach((s) => {
       map[s.id] = s;
+      if (s.cafeId) map[s.cafeId] = s;
     });
     return map;
   }, [stores]);
 
   const activeCafeStore = useMemo(
     () =>
-      stores.find((s) => s.id === selectedCafeStoreId) ??
+      stores.find((s) => s.id === selectedCafeStoreId || s.cafeId === selectedCafeStoreId) ??
+      stores.find(isChahaChillumCafe) ??
       stores.find((s) => s.category === 'cafe') ??
-      stores.find((s) => s.id === DEFAULT_CAFE_STORE_ID) ??
       stores[0] ??
       DEFAULT_CAFE_STORES[0],
     [stores, selectedCafeStoreId]
   );
 
   const selectCafeStore = useCallback((storeId: string) => {
+    hasUserSelectedCafeRef.current = true;
     setSelectedCafeStoreId(storeId);
   }, []);
 
@@ -439,7 +422,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Persist local mirrors
+  // Persist ONLY lightweight UI state (language, selected village, cart, checkout draft)
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.lang, JSON.stringify(lang));
   }, [lang]);
@@ -450,34 +433,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
   }, [cart]);
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.stores, JSON.stringify(stores));
-  }, [stores]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(products));
-  }, [products]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.partners, JSON.stringify(deliveryPartners));
-  }, [deliveryPartners]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.customers, JSON.stringify(customers));
-  }, [customers]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.ratings, JSON.stringify(customerRatings));
-  }, [customerRatings]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.appSettings, JSON.stringify(appSettings));
-  }, [appSettings]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.partnerRegs, JSON.stringify(partnerRegistrations));
-  }, [partnerRegistrations]);
-  useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.customerInfo, JSON.stringify(savedCustomer));
   }, [savedCustomer]);
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.security, JSON.stringify(security));
   }, [security]);
 
-  // Sync Supabase Auth session & load authoritative database role from `public.user_profiles`
+  // Sync Supabase Auth session & load/create authoritative profile row from `public.profiles`
   useEffect(() => {
     if (!supabase) {
       setIsAuthLoading(false);
@@ -496,19 +458,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           user.phone ||
           (typeof user.user_metadata?.phone === 'string' ? user.user_metadata.phone : '');
         const clean10 = sanitizePhone(rawPhone);
+        const metaName =
+          typeof user.user_metadata?.full_name === 'string'
+            ? sanitizeText(user.user_metadata.full_name, 80)
+            : '';
         if (clean10.length === 10) {
           setSecurity((prev) => ({
             ...prev,
             verifiedPhone: clean10,
             verifiedAt: prev.verifiedAt ?? nowTimeString(),
           }));
-          setSavedCustomer((prev) => ({ ...prev, phone: prev.phone || clean10 }));
+        }
+        if (clean10.length === 10 || metaName) {
+          setSavedCustomer((prev) => ({
+            ...prev,
+            name: prev.name || metaName,
+            phone: prev.phone || (clean10.length === 10 ? clean10 : ''),
+          }));
         }
 
         setIsRoleLoading(true);
         try {
-          const profile = await fetchMyUserProfile(user.id);
-          if (!cancelled) setUserProfile(profile);
+          const profile = await fetchMyUserProfile(user);
+          if (!cancelled) {
+            setUserProfile(profile);
+            if (profile?.fullName || profile?.phone) {
+              setSavedCustomer((prev) => ({
+                ...prev,
+                name: prev.name || profile.fullName || '',
+                phone: prev.phone || (profile.phone ? sanitizePhone(profile.phone) : ''),
+              }));
+            }
+          }
         } finally {
           if (!cancelled) setIsRoleLoading(false);
         }
@@ -547,38 +528,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data.defaultLocationId) setDefaultLocationId(data.defaultLocationId);
         usedSupabase = true;
       }
-      if (data.stores && data.stores.length > 0) {
+      if (data.stores !== null) {
         const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
-        setStores(cafeOnly.length > 0 ? cafeOnly : data.stores);
+        const nextStores = cafeOnly.length > 0 ? cafeOnly : data.stores;
+        setStores(nextStores);
+        // Keep `ChahaChillum Cafe` selected by default on initial load
+        if (!hasUserSelectedCafeRef.current && nextStores.length > 0) {
+          const defaultCafe = nextStores.find(isChahaChillumCafe) ?? nextStores[0];
+          setSelectedCafeStoreId(defaultCafe.id);
+        }
         usedSupabase = true;
       }
-      if (data.products && data.products.length > 0) {
+      if (data.products !== null) {
         setProducts(data.products);
         usedSupabase = true;
       }
-      if (data.deliveryPartners) {
+      if (data.deliveryPartners !== null) {
         setDeliveryPartners(data.deliveryPartners);
-        if (data.deliveryPartners.length > 0) usedSupabase = true;
       }
-      if (data.customers) {
+      if (data.customers !== null) {
         setCustomers(data.customers);
       }
-      if (data.customerRatings) {
+      if (data.customerRatings !== null) {
         setCustomerRatings(data.customerRatings);
       }
-      if (data.orders) {
+      if (data.orders !== null) {
         setOrders(data.orders);
       }
       if (data.appSettings) {
         setAppSettings(data.appSettings);
       }
-      if (data.userProfiles) {
+      if (data.userProfiles !== null) {
         setUserProfiles(data.userProfiles);
       }
-      if (data.partnerRegistrations) {
+      if (data.partnerRegistrations !== null) {
         setPartnerRegistrations(data.partnerRegistrations);
       }
-      if (usedSupabase) setCatalogSource('supabase');
+      if (usedSupabase || supabase) setCatalogSource('supabase');
     } finally {
       if (!isCancelled?.()) setIsLoadingCatalog(false);
     }
@@ -600,14 +586,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshOrdersFromSupabase = useCallback(async () => {
     const remote = await fetchOrdersFromSupabase(storeLookup);
     if (!remote) return;
-    setOrders((prev) => {
-      const merged = new Map<string, Order>();
-      for (const ro of remote) merged.set(ro.id, ro);
-      for (const lo of prev) {
-        if (!merged.has(lo.id)) merged.set(lo.id, lo);
-      }
-      return Array.from(merged.values());
-    });
+    setOrders(remote);
   }, [storeLookup]);
 
   // Supabase Realtime Subscription on `orders` (INSERT + UPDATE)
@@ -840,8 +819,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isDeliveryLocationDetermined = hasChosenVillage || customerGpsCoords !== null;
 
-  const activeCafeCoords = useMemo<Coordinates>(
-    () => ({
+  const activeCafeCoords = useMemo<Coordinates>(() => {
+    const hasCustomCafeCoords =
+      !isChahaChillumCafe(activeCafeStore) &&
+      activeCafeStore.latitude !== undefined &&
+      activeCafeStore.longitude !== undefined &&
+      Number.isFinite(activeCafeStore.latitude) &&
+      Number.isFinite(activeCafeStore.longitude);
+
+    if (hasCustomCafeCoords) {
+      return {
+        lat: activeCafeStore.latitude!,
+        lng: activeCafeStore.longitude!,
+      };
+    }
+
+    return {
       lat:
         Number.isFinite(appSettings.cafeLat) && appSettings.cafeLat !== 0
           ? appSettings.cafeLat
@@ -850,9 +843,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Number.isFinite(appSettings.cafeLng) && appSettings.cafeLng !== 0
           ? appSettings.cafeLng
           : activeCafeStore.longitude ?? CAFE_FIXED_COORDS.lng,
-    }),
-    [appSettings.cafeLat, appSettings.cafeLng, activeCafeStore.latitude, activeCafeStore.longitude]
-  );
+    };
+  }, [
+    appSettings.cafeLat,
+    appSettings.cafeLng,
+    activeCafeStore,
+  ]);
 
   const computeDeliveryQuote = useCallback(
     (
@@ -1071,12 +1067,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const target = orders.find((o) => o.id === orderId);
     const ts = nowTimeString();
     const nextTimestamps: Partial<Record<OrderStatus, string>> = {
       ...(target?.stageTimestamps ?? {}),
       [nextStatus]: ts,
     };
+
+    const res = await updateOrderInSupabase(orderId, {
+      status: nextStatus,
+      stage_timestamps: nextTimestamps,
+    });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update order status in Supabase.');
+      return;
+    }
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -1088,17 +1097,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLatestIncomingOrder(null);
     }
 
-    await updateOrderInSupabase(orderId, {
-      status: nextStatus,
-      stage_timestamps: nextTimestamps,
-    });
-
     showToast(`Order ${orderId} → ${nextStatus.replace(/_/g, ' ').toUpperCase()}`);
   };
 
   const assignOrderDeliveryPartner = async (orderId: string, partnerId: string | null) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const partner = partnerId ? deliveryPartners.find((p) => p.id === partnerId) : null;
     const riderObj = partner ? { id: partner.id, name: partner.name, phone: partner.phone } : null;
+
+    const res = await updateOrderInSupabase(orderId, {
+      delivery_partner_id: partnerId,
+      rider: riderObj ?? {},
+    });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to assign delivery partner.');
+      return;
+    }
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -1106,19 +1123,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
-    await updateOrderInSupabase(orderId, {
-      delivery_partner_id: partnerId,
-      rider: riderObj ?? {},
-    });
-
     showToast(
       partner ? `Assigned ${partner.name} to ${orderId}` : `Unassigned rider from ${orderId}`
     );
   };
 
   const assignOrderStore = async (orderId: string, storeId: string) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const st = storeLookup[storeId];
     if (!st) return;
+
+    const res = await updateOrderInSupabase(orderId, { store_id: st.id });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to route order to store.');
+      return;
+    }
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -1128,7 +1150,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
-    await updateOrderInSupabase(orderId, { store_id: st.id });
     showToast(`Order ${orderId} routed to ${st.name.en}`);
   };
 
@@ -1137,6 +1158,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     paymentStatus: PaymentStatus,
     upiRef?: string
   ) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
+    const res = await updateOrderInSupabase(orderId, {
+      payment_status: paymentStatus,
+      ...(upiRef !== undefined ? { upi_ref: upiRef || null } : {}),
+    });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update payment status.');
+      return;
+    }
+
     setOrders((prev) =>
       prev.map((o) =>
         o.id === orderId
@@ -1145,52 +1179,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
-    await updateOrderInSupabase(orderId, {
-      payment_status: paymentStatus,
-      ...(upiRef !== undefined ? { upi_ref: upiRef || null } : {}),
-    });
-
     showToast(`Payment status updated (${paymentStatus.replace('_', ' ')})`);
   };
 
   // Customer rates Delivery Boy (1-5 stars + optional feedback, verified via DB RPC)
   const rateDeliveryBoy = async (orderId: string, rating: number, feedback?: string) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const target = orders.find((o) => o.id === orderId);
     const dpId = target?.deliveryPartnerId ?? target?.rider?.id ?? null;
     const safeRating = sanitizeRating(rating);
     const safeFeedback = feedback ? sanitizeText(feedback, 240) : '';
 
-    if (supabase) {
-      const res = await submitDeliveryBoyRatingInSupabase({
-        orderId,
-        rating: safeRating,
-        feedback: safeFeedback || undefined,
-      });
+    const res = await submitDeliveryBoyRatingInSupabase({
+      orderId,
+      rating: safeRating,
+      feedback: safeFeedback || undefined,
+    });
 
-      if (!res.ok) {
-        showToast(res.errorMessage || 'Unable to submit delivery rating.');
-        return;
-      }
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Unable to submit delivery rating.');
+      return;
+    }
 
-      if (dpId && res.avgRating !== undefined && res.totalRatings !== undefined) {
-        setDeliveryPartners((prev) =>
-          prev.map((dp) =>
-            dp.id === dpId
-              ? { ...dp, avgRating: res.avgRating!, totalRatings: res.totalRatings! }
-              : dp
-          )
-        );
-      }
-    } else if (dpId) {
+    if (dpId && res.avgRating !== undefined && res.totalRatings !== undefined) {
       setDeliveryPartners((prev) =>
-        prev.map((dp) => {
-          if (dp.id !== dpId) return dp;
-          const nextTotal = dp.totalRatings + 1;
-          const nextAvg = Number(
-            ((dp.avgRating * dp.totalRatings + safeRating) / nextTotal).toFixed(2)
-          );
-          return { ...dp, avgRating: nextAvg, totalRatings: nextTotal };
-        })
+        prev.map((dp) =>
+          dp.id === dpId
+            ? { ...dp, avgRating: res.avgRating!, totalRatings: res.totalRatings! }
+            : dp
+        )
       );
     }
 
@@ -1215,6 +1235,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     reason: string;
     nextStatus: 'delivered' | 'cancelled';
   }) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const order = orders.find((o) => o.id === params.orderId);
     if (!order) return;
 
@@ -1232,25 +1256,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       [params.nextStatus]: ts,
     };
 
-    let serverAvg: number | undefined;
-    let serverDefaulter: boolean | undefined;
+    const res = await submitCustomerRatingInSupabase({
+      orderId: params.orderId,
+      rating: safeRating,
+      reason: safeReason,
+      nextStatus: params.nextStatus,
+    });
 
-    if (supabase) {
-      const res = await submitCustomerRatingInSupabase({
-        orderId: params.orderId,
-        rating: safeRating,
-        reason: safeReason,
-        nextStatus: params.nextStatus,
-      });
-
-      if (!res.ok) {
-        showToast(res.errorMessage || 'Could not save customer rating.');
-        return;
-      }
-
-      serverAvg = res.avgRating;
-      serverDefaulter = res.isDefaulter;
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Could not save customer rating.');
+      return;
     }
+
+    const serverAvg = res.avgRating;
+    const serverDefaulter = res.isDefaulter;
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -1318,17 +1337,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isDefaulter: boolean,
     reason?: string
   ) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const clean = phone.replace(/\D/g, '').slice(-10);
+    const res = await setCustomerDefaulterInSupabase(clean, name, isDefaulter, reason);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update customer status.');
+      return;
+    }
+
     setCustomers((prev) => {
       const exists = prev.some((c) => c.phone === clean);
       if (exists) {
         return prev.map((c) =>
           c.phone === clean
             ? {
-              ...c,
-              isDefaulter,
-              defaulterReason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
-            }
+                ...c,
+                isDefaulter,
+                defaulterReason: isDefaulter ? reason?.trim() || 'Flagged by Admin' : null,
+              }
             : c
         );
       }
@@ -1347,7 +1376,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ];
     });
 
-    await setCustomerDefaulterInSupabase(clean, name, isDefaulter, reason);
     showToast(
       isDefaulter
         ? `Customer ${clean} flagged as DEFAULTER (COD disabled).`
@@ -1357,15 +1385,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Admin: Global Free Delivery Toggle
   const toggleGlobalFreeDelivery = async (enabled: boolean) => {
-    setAppSettings((prev) => ({ ...prev, freeDeliveryEnabled: enabled }));
-    if (supabase) {
-      const res = await updateAppSettingsInSupabase({ freeDeliveryEnabled: enabled });
-      if (!res.ok) {
-        setAppSettings((prev) => ({ ...prev, freeDeliveryEnabled: !enabled }));
-        showToast(res.errorMessage || 'Failed to update free delivery setting.');
-        return;
-      }
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
     }
+    const res = await updateAppSettingsInSupabase({ freeDeliveryEnabled: enabled });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update free delivery setting.');
+      return;
+    }
+    setAppSettings((prev) => ({ ...prev, freeDeliveryEnabled: enabled }));
     showToast(
       enabled
         ? 'Global Free Delivery ENABLED by Admin.'
@@ -1378,11 +1407,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lat: number,
     lng: number
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      return { ok: false, errorMessage: 'Supabase is not connected.' };
+    }
     if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
       return { ok: false, errorMessage: 'Enter valid Latitude (-90..90) and Longitude (-180..180).' };
     }
-    const prevLat = appSettings.cafeLat;
-    const prevLng = appSettings.cafeLng;
+
+    const res = await updateAppSettingsInSupabase(
+      { cafeLat: lat, cafeLng: lng },
+      activeCafeStore.id
+    );
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to save cafe coordinates.');
+      return res;
+    }
 
     setAppSettings((prev) => ({ ...prev, cafeLat: lat, cafeLng: lng }));
     setStores((prev) =>
@@ -1390,18 +1429,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         s.id === activeCafeStore.id ? { ...s, latitude: lat, longitude: lng } : s
       )
     );
-
-    if (supabase) {
-      const res = await updateAppSettingsInSupabase(
-        { cafeLat: lat, cafeLng: lng },
-        activeCafeStore.id
-      );
-      if (!res.ok) {
-        setAppSettings((prev) => ({ ...prev, cafeLat: prevLat, cafeLng: prevLng }));
-        showToast(res.errorMessage || 'Failed to save cafe coordinates.');
-        return res;
-      }
-    }
 
     showToast(`Cafe coordinates updated (${lat.toFixed(6)}, ${lng.toFixed(6)})`);
     return { ok: true };
@@ -1417,13 +1444,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isDefaulter?: boolean;
     defaulterReason?: string | null;
   }) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const cleanPhone = params.phone ? sanitizePhone(params.phone) : '';
-    if (supabase) {
-      const res = await adminUpdateUserControlsInSupabase(params);
-      if (!res.ok) {
-        showToast(res.errorMessage || 'Unable to update user privileges.');
-        return;
-      }
+    const res = await adminUpdateUserControlsInSupabase(params);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Unable to update user privileges.');
+      return;
     }
 
     if (params.userId) {
@@ -1504,7 +1533,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('User permissions updated.');
   };
 
-  // Public / Authenticated: Register as Cafe Owner or Delivery Partner (`status: 'pending'`)
+  // Register as Cafe Owner or Delivery Partner — writes strictly to live Supabase `partner_registrations`
   const submitPartnerRegistration = async (params: {
     partnerType: PartnerRegistrationType;
     fullName: string;
@@ -1516,75 +1545,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     vehicleNumber?: string;
     notes?: string;
   }): Promise<{ ok: boolean; data?: PartnerRegistration; errorMessage?: string }> => {
-    if (supabase) {
-      const res = await submitPartnerRegistrationInSupabase({
-        userId: authUser?.id ?? null,
-        ...params,
-      });
-      if (!res.ok) {
-        showToast(res.errorMessage || 'Registration could not be submitted.');
-        return res;
-      }
-      if (res.data) {
-        setPartnerRegistrations((prev) => [res.data!, ...prev]);
-      }
-      showToast('Registration submitted! Pending Admin approval.');
-      return res;
+    if (!supabase) {
+      const msg = 'Supabase database is not connected. Cannot submit partner registration.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
     }
 
-    const localReg: PartnerRegistration = {
-      id: `local-reg-${Date.now()}`,
+    const res = await submitPartnerRegistrationInSupabase({
       userId: authUser?.id ?? null,
-      partnerType: params.partnerType,
-      fullName: sanitizeText(params.fullName, 80),
-      phone: sanitizePhone(params.phone),
-      email: params.email ? sanitizeText(params.email, 120).toLowerCase() : null,
-      cafeName: params.cafeName ? sanitizeText(params.cafeName, 100) : null,
-      cafeAddress: params.cafeAddress ? sanitizeText(params.cafeAddress, 180) : null,
-      vehicleType: params.vehicleType ? sanitizeText(params.vehicleType, 50) : null,
-      vehicleNumber: params.vehicleNumber
-        ? sanitizeText(params.vehicleNumber, 30).toUpperCase()
-        : null,
-      notes: params.notes ? sanitizeText(params.notes, 240) : null,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    setPartnerRegistrations((prev) => [localReg, ...prev]);
+      ...params,
+    });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Registration could not be submitted.');
+      return res;
+    }
+    if (res.data) {
+      setPartnerRegistrations((prev) => [res.data!, ...prev]);
+    }
     showToast('Registration submitted! Pending Admin approval.');
-    return { ok: true, data: localReg };
+    return res;
   };
 
-  // Admin: Approve or Reject a Pending Partner Registration
+  // Admin: Approve or Reject a Pending Partner Registration directly in Supabase
   const reviewPartnerRegistration = async (
     registrationId: string,
     decision: 'approved' | 'rejected',
     adminNote?: string
   ) => {
-    if (supabase) {
-      const res = await reviewPartnerRegistrationInSupabase({
-        registrationId,
-        decision,
-        adminNote,
-      });
-      if (!res.ok) {
-        showToast(res.errorMessage || 'Could not update registration.');
-        return;
-      }
-      await hydrateFromSupabase();
-    } else {
-      setPartnerRegistrations((prev) =>
-        prev.map((r) =>
-          r.id === registrationId
-            ? {
-                ...r,
-                status: decision,
-                adminNote: adminNote || null,
-                reviewedAt: new Date().toISOString(),
-              }
-            : r
-        )
-      );
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
     }
+
+    const res = await reviewPartnerRegistrationInSupabase({
+      registrationId,
+      decision,
+      adminNote,
+    });
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Could not update registration.');
+      return;
+    }
+    await hydrateFromSupabase();
 
     showToast(
       decision === 'approved'
@@ -1593,32 +1595,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  // Store & Menu mutations
+  // Store & Menu mutations — strictly live Supabase (`stores` & `menu_items`)
   const toggleStoreOpen = async (storeId: string) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
     const target = stores.find((s) => s.id === storeId);
     const nextOpen = target ? !target.isOpen : true;
+    const res = await toggleStoreOpenInSupabase(storeId, nextOpen);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update store open status.');
+      return;
+    }
     setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, isOpen: nextOpen } : s)));
-    await toggleStoreOpenInSupabase(storeId, nextOpen);
     showToast(nextOpen ? 'Store is now OPEN 🟢' : 'Store is now CLOSED 🔴');
   };
 
   const saveStore = async (store: Store) => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return;
+    }
+    const res = await upsertStoreInSupabase(store);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to save store.');
+      return;
+    }
     setStores((prev) => {
       const exists = prev.some((s) => s.id === store.id);
       return exists ? prev.map((s) => (s.id === store.id ? store : s)) : [...prev, store];
     });
-    await upsertStoreInSupabase(store);
     showToast(`${store.name.en} saved!`);
   };
 
   const saveProduct = async (
     product: Product
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
     const normalized: Product = {
       ...product,
       storeId: product.storeId || activeCafeStore.id,
       inStock: product.inStock !== false,
     };
+
+    const res = await upsertProductInSupabase(normalized);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to save menu item in Supabase.');
+      return res;
+    }
 
     setProducts((prev) => {
       const exists = prev.some((p) => p.id === normalized.id);
@@ -1626,48 +1655,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? prev.map((p) => (p.id === normalized.id ? normalized : p))
         : [normalized, ...prev];
     });
-
-    const res = await upsertProductInSupabase(normalized);
     showToast(`${normalized.name.en} saved!`);
     return res;
   };
 
   const deleteProduct = async (productId: string): Promise<{ ok: boolean }> => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return { ok: false };
+    }
+    const res = await deleteProductInSupabase(productId);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to delete menu item.');
+      return { ok: false };
+    }
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setCart((prev) => prev.filter((c) => c.productId !== productId));
-    const res = await deleteProductInSupabase(productId);
     showToast('Menu item deleted.');
-    return res;
+    return { ok: true };
   };
 
   const toggleProductStock = async (productId: string): Promise<{ ok: boolean }> => {
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return { ok: false };
+    }
     const existing = products.find((p) => p.id === productId);
     const nextInStock = existing ? !existing.inStock : true;
+    const res = await toggleProductStockInSupabase(productId, nextInStock);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update item availability.');
+      return { ok: false };
+    }
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, inStock: nextInStock } : p))
     );
-    const res = await toggleProductStockInSupabase(productId, nextInStock);
     showToast(nextInStock ? 'Marked Available' : 'Marked Out of Stock');
-    return res;
+    return { ok: true };
   };
 
-  // Delivery Partner mutations (/admin)
+  // Delivery Partner mutations (/admin) — strictly live Supabase `delivery_partners`
   const saveDeliveryPartner = async (
     partner: Omit<DeliveryPartner, 'id'> & { id?: string }
   ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
     const res = await upsertDeliveryPartnerInSupabase(partner);
-    if (supabase && !res.ok) {
+    if (!res.ok || !res.data) {
       showToast(res.errorMessage || 'Unable to save delivery partner.');
       return { ok: false, errorMessage: res.errorMessage };
     }
-    const saved: DeliveryPartner = res.data ?? {
-      id: partner.id || `local-dp-${Date.now()}`,
-      name: sanitizeText(partner.name, 80),
-      phone: sanitizePhone(partner.phone),
-      avgRating: partner.avgRating,
-      totalRatings: partner.totalRatings,
-      isActive: partner.isActive,
-    };
+    const saved = res.data;
 
     setDeliveryPartners((prev) => {
       const exists = prev.some((p) => p.id === saved.id || p.phone === saved.phone);
@@ -1681,10 +1722,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteDeliveryPartner = async (partnerId: string): Promise<{ ok: boolean }> => {
-    setDeliveryPartners((prev) => prev.filter((p) => p.id !== partnerId));
+    if (!supabase) {
+      showToast('Supabase is not connected.');
+      return { ok: false };
+    }
     const res = await deleteDeliveryPartnerInSupabase(partnerId);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to remove delivery partner.');
+      return { ok: false };
+    }
+    setDeliveryPartners((prev) => prev.filter((p) => p.id !== partnerId));
     showToast('Delivery partner removed.');
-    return res;
+    return { ok: true };
   };
 
   // 2-Step Auth helpers
@@ -1730,12 +1779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomerRatings([]);
     setUserProfiles([]);
     setPartnerRegistrations([]);
-    if (supabase) {
-      setOrders([]);
-      localStorage.removeItem(STORAGE_KEYS.orders);
-      localStorage.removeItem(STORAGE_KEYS.customers);
-      localStorage.removeItem(STORAGE_KEYS.ratings);
-    }
+    setOrders([]);
     setSecurity((prev) => ({ ...prev, verifiedPhone: null, verifiedAt: null }));
     showToast('Signed out.');
   };
