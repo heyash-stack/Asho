@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
+  Camera,
   Check,
   Clock,
   Copy,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
+import { uploadPaymentProof } from '../lib/supabaseService';
 import { CustomerProfile, Order, PaymentMode, PaymentStatus, Product } from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import {
@@ -33,6 +35,7 @@ import {
   sanitizePhone,
   sanitizeText,
   sanitizeUpiRef,
+  validateMenuImageFile,
 } from '../utils/sanitize';
 
 export const CartCheckoutScreen: React.FC = () => {
@@ -75,6 +78,11 @@ export const CartCheckoutScreen: React.FC = () => {
   const [upiInitiated, setUpiInitiated] = useState(false);
   const [upiMarkedPaid, setUpiMarkedPaid] = useState(false);
   const [upiRef, setUpiRef] = useState('');
+  const proofInputRef = useRef<HTMLInputElement>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState('');
+  const [proofError, setProofError] = useState('');
+  const [isUploadingProof, setIsUploadingProof] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState('');
 
@@ -151,9 +159,9 @@ export const CartCheckoutScreen: React.FC = () => {
       .filter((x): x is { product: Product; quantity: number } => x !== null);
   }, [cart, products]);
 
-  // Distance-Based Delivery Quote (₹10/km via Haversine; only shown after location/distance is determined)
+  // Distance-Based Delivery Quote (₹10/km via Haversine from ChahaChillum Cafe to shared Live GPS)
   const deliveryQuote = useMemo(() => {
-    if (!checkoutVillageId && !customerGpsCoords) return null;
+    if (!customerGpsCoords) return null;
     return computeDeliveryQuote(
       checkoutVillageId || null,
       customerGpsCoords,
@@ -170,7 +178,7 @@ export const CartCheckoutScreen: React.FC = () => {
   const checkoutGrandTotal =
     calculatedDeliveryFee !== null ? cartSubtotal + calculatedDeliveryFee : cartSubtotal;
 
-  // Strict mandatory delivery fields validation
+  // Strict mandatory delivery fields validation (including required Share Live Location)
   const cleanName = sanitizeText(customerName, 80);
   const cleanPhone = sanitizePhone(customerPhone);
   const cleanLandmark = sanitizeText(landmark, 160);
@@ -181,9 +189,9 @@ export const CartCheckoutScreen: React.FC = () => {
     if (!isValidIndianPhone(cleanPhone)) missing.push(lang === 'hi' ? '10-अंकीय मोबाइल नंबर' : '10-digit Phone');
     if (!checkoutVillageId) missing.push(lang === 'hi' ? 'गाँव / क्षेत्र' : 'Village / Area');
     if (cleanLandmark.length < 3) missing.push(lang === 'hi' ? 'पता / लैंडमार्क' : 'Address / Landmark');
-    if (!deliveryQuote) missing.push(lang === 'hi' ? 'लोकेशन दूरी' : 'Delivery Location');
+    if (!customerGpsCoords) missing.push(lang === 'hi' ? 'लाइव लोकेशन (GPS)' : 'Share Live Location');
     return missing;
-  }, [cleanName, cleanPhone, checkoutVillageId, cleanLandmark, deliveryQuote, lang]);
+  }, [cleanName, cleanPhone, checkoutVillageId, cleanLandmark, customerGpsCoords, lang]);
 
   const isDeliveryDetailsComplete = missingDeliveryFields.length === 0;
 
@@ -316,8 +324,44 @@ export const CartCheckoutScreen: React.FC = () => {
     );
   }
 
+  const handleProofPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const check = validateMenuImageFile(file);
+    if (!check.valid) {
+      setProofError(check.error || 'Only JPG, PNG, or WEBP screenshots up to 2 MB are allowed.');
+      setProofFile(null);
+      e.target.value = '';
+      return;
+    }
+    setProofError('');
+    setProofFile(file);
+    setUpiMarkedPaid(true);
+    const reader = new FileReader();
+    reader.onload = () => setProofPreview(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  };
+
   const finalizeOrder = async (dispatchViaWhatsApp: boolean) => {
     try {
+      let uploadedProofUrl: string | undefined;
+      if (paymentMode === 'upi' && proofFile) {
+        setIsUploadingProof(true);
+        try {
+          const uploaded = await uploadPaymentProof(proofFile);
+          if (!uploaded.publicUrl) {
+            setError(
+              uploaded.errorMessage ||
+                'Payment screenshot upload failed. You can enter the UPI Ref/UTR or retry.'
+            );
+            return;
+          }
+          uploadedProofUrl = uploaded.publicUrl;
+        } finally {
+          setIsUploadingProof(false);
+        }
+      }
+
       const placed: Order = await placeCartOrder({
         customerName: cleanName,
         customerPhone: cleanPhone,
@@ -326,6 +370,7 @@ export const CartCheckoutScreen: React.FC = () => {
         paymentMode: isCodEnabledForUser ? paymentMode : 'upi',
         paymentStatus: resolvedPaymentStatus,
         upiRef: paymentMode === 'upi' ? sanitizeUpiRef(upiRef) || undefined : undefined,
+        paymentProofUrl: uploadedProofUrl,
         customerLat: customerGpsCoords?.lat ?? null,
         customerLng: customerGpsCoords?.lng ?? null,
         distanceKm: deliveryQuote?.distanceKm ?? null,
@@ -601,26 +646,30 @@ export const CartCheckoutScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Live GPS Location Button for Exact Haversine Distance */}
+        {/* Required Share Live Location Button (Captures exact lat/lng for ₹10/km fee & Rider Maps) */}
         <div className="pt-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={isLocatingGps}
               onClick={handleDetectGpsLocation}
-              className="px-3 py-2 rounded-xl border border-[#E8ECF0] bg-[#F5F7FA] hover:bg-[#FFF7ED] hover:border-[#EA580C]/40 text-[#111827] text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60"
+              className={`px-3.5 py-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60 ${
+                customerGpsCoords
+                  ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
+                  : 'border-[#EA580C] bg-[#FFF7ED] hover:bg-orange-100 text-[#C2410C]'
+              }`}
             >
               {isLocatingGps ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA580C]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Crosshair className="w-3.5 h-3.5 text-[#EA580C]" />
+                <Crosshair className="w-3.5 h-3.5" />
               )}
               <span>
                 {isLocatingGps
-                  ? 'Detecting GPS...'
+                  ? 'Sharing Live Location...'
                   : customerGpsCoords
-                  ? 'Refresh Live GPS Location'
-                  : 'Use Live GPS for Exact Distance'}
+                  ? 'Live Location Shared ✓ (Update)'
+                  : 'Share Live Location *'}
               </span>
             </button>
 
@@ -846,10 +895,10 @@ export const CartCheckoutScreen: React.FC = () => {
             {!deliveryQuote ? (
               <div className="bg-white rounded-xl border border-dashed border-[#E8ECF0] p-4 text-center space-y-1">
                 <p className="text-[12px] font-semibold text-[#111827]">
-                  Select your village or tap Live GPS above
+                  Tap "Share Live Location" above
                 </p>
                 <p className="text-[11px] text-[#6B7280]">
-                  Your exact UPI QR code and direct UPI app payment links will appear once distance delivery fee is calculated.
+                  Your exact ₹10/km delivery fee, UPI QR code, and direct UPI app payment links will appear immediately.
                 </p>
               </div>
             ) : (
@@ -905,7 +954,7 @@ export const CartCheckoutScreen: React.FC = () => {
               </>
             )}
 
-            <div className="bg-white rounded-xl border border-[#E8ECF0] p-3 space-y-2">
+            <div className="bg-white rounded-xl border border-[#E8ECF0] p-3 space-y-2.5">
               <label className="flex items-center gap-2 text-[12px] font-medium text-[#111827] cursor-pointer">
                 <input
                   type="checkbox"
@@ -919,9 +968,50 @@ export const CartCheckoutScreen: React.FC = () => {
                 type="text"
                 value={upiRef}
                 onChange={(e) => setUpiRef(e.target.value)}
-                placeholder="UPI Ref / UTR number (optional for fast verification)"
+                placeholder="UPI Transaction ID / UTR number (optional)"
                 className="w-full rounded-lg border border-[#E8ECF0] px-2.5 py-1.5 text-[12px] focus:outline-none focus:border-[#EA580C]"
               />
+
+              {/* Optional Payment Screenshot Confirmation */}
+              <div>
+                <input
+                  ref={proofInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleProofPick}
+                  className="hidden"
+                />
+                {proofPreview ? (
+                  <div className="relative rounded-lg overflow-hidden border border-[#E8ECF0]">
+                    <img
+                      src={proofPreview}
+                      alt="UPI payment screenshot"
+                      className="w-full h-28 object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProofFile(null);
+                        setProofPreview('');
+                        setProofError('');
+                      }}
+                      className="absolute top-1.5 right-1.5 px-2 py-1 rounded-md bg-[#111827]/85 text-white text-[10px] font-semibold"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => proofInputRef.current?.click()}
+                    className="w-full py-2 px-3 rounded-lg border border-dashed border-slate-300 bg-[#F5F7FA] hover:bg-[#FFF7ED] text-[#6B7280] hover:text-[#EA580C] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Attach UPI Payment Screenshot (Optional)</span>
+                  </button>
+                )}
+                {proofError && <p className="text-[11px] text-[#991B1B] mt-1">{proofError}</p>}
+              </div>
             </div>
           </div>
         )}
@@ -944,24 +1034,26 @@ export const CartCheckoutScreen: React.FC = () => {
         <div className="space-y-2 pt-1">
           <button
             type="button"
-            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || !activeCafeStore.isOpen}
+            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || isUploadingProof || !activeCafeStore.isOpen}
             onClick={() => void handleCheckout(false)}
             className="w-full py-3.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-[14px] tabular-nums transition"
           >
-            {isSubmittingOrder
+            {isUploadingProof
+              ? 'Uploading Payment Screenshot...'
+              : isSubmittingOrder
               ? lang === 'hi'
                 ? 'ऑर्डर भेजा जा रहा है...'
                 : 'Placing Order...'
               : deliveryQuote
               ? `${lang === 'hi' ? 'ऑर्डर कन्फर्म करें' : 'Place Order'} • ₹${checkoutGrandTotal}`
               : lang === 'hi'
-              ? 'ऑर्डर करने के लिए पता भरें'
-              : 'Enter Delivery Details to Place Order'}
+              ? 'ऑर्डर करने के लिए पता व लाइव लोकेशन भरें'
+              : 'Share Live Location & Fill Details to Place Order'}
           </button>
 
           <button
             type="button"
-            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || !activeCafeStore.isOpen}
+            disabled={!isDeliveryDetailsComplete || isSubmittingOrder || isUploadingProof || !activeCafeStore.isOpen}
             onClick={() => void handleCheckout(true)}
             className="w-full py-2.5 rounded-xl bg-white hover:bg-[#F5F7FA] border border-[#E8ECF0] disabled:opacity-45 disabled:cursor-not-allowed text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-2 transition"
           >

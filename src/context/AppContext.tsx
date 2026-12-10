@@ -42,6 +42,7 @@ import {
   DbOrderRow,
   deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
+  deliveryPartnerUpdateOrderInSupabase,
   fetchCafeMvpData,
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
@@ -83,6 +84,7 @@ interface CheckoutPayload {
   paymentMode: PaymentMode;
   paymentStatus?: PaymentStatus;
   upiRef?: string;
+  paymentProofUrl?: string;
   customerLat?: number | null;
   customerLng?: number | null;
   distanceKm?: number | null;
@@ -105,6 +107,8 @@ interface AppContextValue {
   locations: Village[];
   stores: Store[];
   activeCafeStore: Store;
+  selectedCafeStoreId: string;
+  selectCafeStore: (storeId: string) => void;
   products: Product[];
   deliveryPartners: DeliveryPartner[];
   customers: CustomerProfile[];
@@ -162,6 +166,10 @@ interface AppContextValue {
   setActiveTrackerOrderId: (id: string | null) => void;
   placeCartOrder: (payload: CheckoutPayload) => Promise<Order>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  deliveryPartnerUpdateStatus: (
+    orderId: string,
+    status: 'picked_up' | 'delivered' | 'cancelled'
+  ) => Promise<void>;
   assignOrderDeliveryPartner: (orderId: string, partnerId: string | null) => Promise<void>;
   assignOrderStore: (orderId: string, storeId: string) => Promise<void>;
   updateOrderPaymentStatus: (
@@ -234,6 +242,11 @@ interface AppContextValue {
   toast: string | null;
   showToast: (msg: string) => void;
   savedCustomer: { name: string; phone: string; landmark: string };
+  updateSavedCustomerProfile: (patch: {
+    name?: string;
+    phone?: string;
+    landmark?: string;
+  }) => void;
 
   // 2-Step Verification & Supabase Auth + DB RBAC
   authUser: User | null;
@@ -319,11 +332,6 @@ function nowTimeString(): string {
   });
 }
 
-function generateId(prefix: string): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix}-${num}`;
-}
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const routerLocation = useLocation();
   const navigate = useNavigate();
@@ -362,11 +370,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = safeRead<string | null>(STORAGE_KEYS.village, null);
     return saved && FALLBACK_LOCATIONS.some((v) => v.id === saved) ? saved : null;
   });
-  const [isVillageModalOpen, setVillageModalOpen] = useState<boolean>(() => !storedVillage);
+  const [isVillageModalOpen, setVillageModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [cart, setCart] = useState<CartItem[]>(() => safeRead<CartItem[]>(STORAGE_KEYS.cart, []));
-  const [orders, setOrders] = useState<Order[]>(() => safeRead<Order[]>(STORAGE_KEYS.orders, []));
+  // Strict live Supabase orders — never seed or persist dummy local orders
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [selectedCafeStoreId, setSelectedCafeStoreId] = useState<string>(DEFAULT_CAFE_STORE_ID);
   const [latestIncomingOrder, setLatestIncomingOrder] = useState<Order | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
   const [activeTrackerOrderId, setActiveTrackerOrderId] = useState<string | null>(null);
@@ -406,11 +416,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeCafeStore = useMemo(
     () =>
+      stores.find((s) => s.id === selectedCafeStoreId) ??
       stores.find((s) => s.category === 'cafe') ??
       stores.find((s) => s.id === DEFAULT_CAFE_STORE_ID) ??
       stores[0] ??
       DEFAULT_CAFE_STORES[0],
-    [stores]
+    [stores, selectedCafeStoreId]
+  );
+
+  const selectCafeStore = useCallback((storeId: string) => {
+    setSelectedCafeStoreId(storeId);
+  }, []);
+
+  const updateSavedCustomerProfile = useCallback(
+    (patch: { name?: string; phone?: string; landmark?: string }) => {
+      setSavedCustomer((prev) => ({
+        name: patch.name !== undefined ? sanitizeText(patch.name, 80) : prev.name,
+        phone: patch.phone !== undefined ? sanitizePhone(patch.phone) : prev.phone,
+        landmark: patch.landmark !== undefined ? sanitizeText(patch.landmark, 160) : prev.landmark,
+      }));
+    },
+    []
   );
 
   // Persist local mirrors
@@ -423,9 +449,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
   }, [cart]);
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
-  }, [orders]);
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.stores, JSON.stringify(stores));
   }, [stores]);
@@ -624,44 +647,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'orders' },
-        (payload) => {
+        async (payload) => {
           const updated = payload.new as DbOrderRow;
           if (!updated?.id) return;
           const nextStatus = normalizeOrderStatus(updated.status || updated.stage);
-          setOrders((prev) =>
-            prev.map((o) =>
+
+          let existed = false;
+          setOrders((prev) => {
+            if (!prev.some((o) => o.id === updated.id)) return prev;
+            existed = true;
+            return prev.map((o) =>
               o.id === updated.id
                 ? {
-                  ...o,
-                  status: nextStatus,
-                  stageTimestamps: updated.stage_timestamps ?? o.stageTimestamps,
-                  storeId: updated.store_id ?? o.storeId,
-                  deliveryPartnerId:
-                    updated.delivery_partner_id !== undefined
-                      ? updated.delivery_partner_id
-                      : o.deliveryPartnerId,
-                  rider:
-                    updated.rider && updated.rider.name
-                      ? {
-                        id: updated.delivery_partner_id ?? updated.rider.id,
-                        name: updated.rider.name,
-                        phone: updated.rider.phone ?? '',
-                      }
-                      : o.rider,
-                  paymentStatus: updated.payment_status ?? o.paymentStatus,
-                  upiRef: updated.upi_ref ?? o.upiRef,
-                  deliveryBoyRating:
-                    updated.delivery_boy_rating !== undefined
-                      ? updated.delivery_boy_rating
-                      : o.deliveryBoyRating,
-                  deliveryBoyFeedback:
-                    updated.delivery_boy_feedback !== undefined
-                      ? updated.delivery_boy_feedback
-                      : o.deliveryBoyFeedback,
-                }
+                    ...o,
+                    status: nextStatus,
+                    stageTimestamps: updated.stage_timestamps ?? o.stageTimestamps,
+                    storeId: updated.store_id ?? o.storeId,
+                    deliveryPartnerId:
+                      updated.delivery_partner_id !== undefined
+                        ? updated.delivery_partner_id
+                        : o.deliveryPartnerId,
+                    rider:
+                      updated.rider && updated.rider.name
+                        ? {
+                            id: updated.delivery_partner_id ?? updated.rider.id,
+                            name: updated.rider.name,
+                            phone: updated.rider.phone ?? '',
+                          }
+                        : o.rider,
+                    paymentStatus: updated.payment_status ?? o.paymentStatus,
+                    upiRef: updated.upi_ref ?? o.upiRef,
+                    paymentProofUrl: updated.payment_proof_url ?? o.paymentProofUrl,
+                    customerLat:
+                      updated.customer_lat !== undefined ? updated.customer_lat : o.customerLat,
+                    customerLng:
+                      updated.customer_lng !== undefined ? updated.customer_lng : o.customerLng,
+                    deliveryBoyRating:
+                      updated.delivery_boy_rating !== undefined
+                        ? updated.delivery_boy_rating
+                        : o.deliveryBoyRating,
+                    deliveryBoyFeedback:
+                      updated.delivery_boy_feedback !== undefined
+                        ? updated.delivery_boy_feedback
+                        : o.deliveryBoyFeedback,
+                  }
                 : o
-            )
-          );
+            );
+          });
+
+          // If an order just became visible to this role (e.g., Cafe accepted an order -> now visible to Delivery Boys)
+          if (!existed) {
+            const lookup: Record<string, Store> = {};
+            storesRef.current.forEach((s) => {
+              lookup[s.id] = s;
+            });
+            const fullOrder = await fetchOrderByIdFromSupabase(updated.id, lookup);
+            if (fullOrder) {
+              setOrders((prev) =>
+                prev.some((o) => o.id === fullOrder.id)
+                  ? prev.map((o) => (o.id === fullOrder.id ? fullOrder : o))
+                  : [fullOrder, ...prev]
+              );
+            }
+          }
         }
       )
       .subscribe();
@@ -863,10 +911,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deliveryFee = cartSubtotal === 0 ? 0 : activeDeliveryQuote ? activeDeliveryQuote.deliveryFee : null;
   const grandTotal = cartSubtotal + (deliveryFee ?? 0);
 
-  // Place Cafe Order (Prices, Haversine ₹10/km fee, Admin COD & Free Delivery enforced server-side)
+  // Place Cafe Order — Strictly persists directly to Supabase `orders` table (ZERO local dummy fallback)
   const placeCartOrder = async (payload: CheckoutPayload): Promise<Order> => {
     setIsSubmittingOrder(true);
     try {
+      if (!supabase) {
+        const msg = 'Supabase database is not connected. Configure VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to place orders.';
+        showToast(msg);
+        throw new Error(msg);
+      }
+
       const safeName = sanitizeText(payload.customerName, 80);
       const safePhone = sanitizePhone(payload.customerPhone);
       const safeLandmark = sanitizeText(payload.landmark, 160);
@@ -881,12 +935,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         landmark: safeLandmark,
       });
 
-      const cafeStore = activeCafeStore;
       const items = cart
         .map((ci) => {
           const prod = products.find((p) => p.id === ci.productId);
           if (!prod) return null;
-          const st = storeLookup[prod.storeId] ?? cafeStore;
+          const st = storeLookup[prod.storeId] ?? activeCafeStore;
           return {
             productId: prod.id,
             name: prod.name,
@@ -901,72 +954,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const localGps =
+      if (items.length === 0) {
+        throw new Error('Your cart is empty.');
+      }
+
+      const cafeStore = storeLookup[items[0].storeId] ?? activeCafeStore;
+      const liveGps =
         payload.customerLat != null && payload.customerLng != null
           ? { lat: payload.customerLat, lng: payload.customerLng }
           : customerGpsCoords;
-      const localQuote = computeDeliveryQuote(
-        village.id,
-        localGps,
-        payload.freeDeliveryApplied
-      );
 
-      const nowTs = nowTimeString();
-      let finalOrderId = generateId('ASHO');
-      let finalSubtotal = items.reduce((acc, it) => acc + it.price * it.quantity, 0);
-      let finalDistanceKm = payload.distanceKm ?? localQuote?.distanceKm ?? village.distanceKm ?? 1.5;
-      let finalFreeApplied = Boolean(payload.freeDeliveryApplied ?? localQuote?.freeDeliveryApplied);
-      let finalDeliveryFee = localQuote
-        ? localQuote.deliveryFee
-        : calculateDistanceDeliveryFee({
-            distanceKm: finalDistanceKm,
-            freeDeliveryEnabled: finalFreeApplied,
-            ratePerKm: appSettings.deliveryRatePerKm,
-            minFee: appSettings.minDeliveryFee,
-          });
-      let finalTotal = finalSubtotal + finalDeliveryFee;
-      let finalPaymentStatus: PaymentStatus =
-        payload.paymentMode === 'cod' ? 'cod_pending' : safeUpiRef ? 'upi_initiated' : 'pending';
-      let finalStatus: OrderStatus = 'pending';
-      let savedToSupabase = false;
+      const rpcRes = await createVerifiedOrderInSupabase({
+        locationId: village.id,
+        storeId: cafeStore.id,
+        customerName: safeName,
+        customerPhone: safePhone,
+        landmark: safeLandmark,
+        paymentMode: payload.paymentMode,
+        upiRef: safeUpiRef,
+        paymentProofUrl: payload.paymentProofUrl,
+        items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
+        customerLat: liveGps?.lat ?? null,
+        customerLng: liveGps?.lng ?? null,
+      });
 
-      if (supabase) {
-        const rpcRes = await createVerifiedOrderInSupabase({
-          locationId: village.id,
-          storeId: cafeStore.id,
-          customerName: safeName,
-          customerPhone: safePhone,
-          landmark: safeLandmark,
-          paymentMode: payload.paymentMode,
-          upiRef: safeUpiRef,
-          items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
-          customerLat: localGps?.lat ?? null,
-          customerLng: localGps?.lng ?? null,
-        });
-
-        if (!rpcRes.savedToSupabase || !rpcRes.serverOrder) {
-          const errMsg =
-            rpcRes.errorMessage ||
-            (lang === 'hi'
-              ? 'ऑर्डर सबमिट नहीं हो सका। कृपया पुनः प्रयास करें।'
-              : 'Could not verify and place order. Please try again.');
-          showToast(errMsg);
-          throw new Error(errMsg);
-        }
-
-        savedToSupabase = true;
-        finalOrderId = rpcRes.serverOrder.id;
-        finalSubtotal = rpcRes.serverOrder.subtotal;
-        finalDeliveryFee = rpcRes.serverOrder.deliveryFee;
-        finalDistanceKm = rpcRes.serverOrder.distanceKm ?? finalDistanceKm;
-        finalFreeApplied = Boolean(rpcRes.serverOrder.freeDeliveryApplied);
-        finalTotal = rpcRes.serverOrder.total;
-        finalPaymentStatus = rpcRes.serverOrder.paymentStatus;
-        finalStatus = rpcRes.serverOrder.status;
+      if (!rpcRes.savedToSupabase || !rpcRes.serverOrder) {
+        const errMsg =
+          rpcRes.errorMessage ||
+          (lang === 'hi'
+            ? 'ऑर्डर सबमिट नहीं हो सका। कृपया पुनः प्रयास करें।'
+            : 'Could not save order to Supabase. Please check your details and retry.');
+        showToast(errMsg);
+        throw new Error(errMsg);
       }
 
+      const nowTs = nowTimeString();
       const newOrder: Order = {
-        id: finalOrderId,
+        id: rpcRes.serverOrder.id,
         createdAt: nowTs,
         createdAtIso: new Date().toISOString(),
         storeId: cafeStore.id,
@@ -979,18 +1003,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerPhone: safePhone,
         landmark: safeLandmark,
         paymentMode: payload.paymentMode,
-        paymentStatus: finalPaymentStatus,
+        paymentStatus: rpcRes.serverOrder.paymentStatus,
         upiRef: safeUpiRef || undefined,
-        status: finalStatus,
+        paymentProofUrl: rpcRes.serverOrder.paymentProofUrl,
+        status: rpcRes.serverOrder.status,
         stageTimestamps: { pending: nowTs },
         items,
-        subtotal: finalSubtotal,
-        deliveryFee: finalDeliveryFee,
-        distanceKm: finalDistanceKm,
-        customerLat: localGps?.lat ?? null,
-        customerLng: localGps?.lng ?? null,
-        freeDeliveryApplied: finalFreeApplied,
-        total: finalTotal,
+        subtotal: rpcRes.serverOrder.subtotal,
+        deliveryFee: rpcRes.serverOrder.deliveryFee,
+        distanceKm: rpcRes.serverOrder.distanceKm ?? payload.distanceKm ?? null,
+        customerLat: rpcRes.serverOrder.customerLat ?? liveGps?.lat ?? null,
+        customerLng: rpcRes.serverOrder.customerLng ?? liveGps?.lng ?? null,
+        freeDeliveryApplied: Boolean(rpcRes.serverOrder.freeDeliveryApplied),
+        total: rpcRes.serverOrder.total,
         etaRange: village.etaRange,
         rider: null,
         deliveryBoyRating: null,
@@ -998,27 +1023,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
 
       setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
-      if (!supabase) {
-        // Trigger local popup alert for /shop & /admin testing when offline
-        setLatestIncomingOrder(newOrder);
-      }
       setCart([]);
       setActiveTrackerOrderId(newOrder.id);
 
       showToast(
-        savedToSupabase
-          ? lang === 'hi'
-            ? `ऑर्डर ${newOrder.id} कैफ़े को भेज दिया गया!`
-            : `Order ${newOrder.id} sent live to ${cafeStore.name.en}!`
-          : lang === 'hi'
-            ? `ऑर्डर ${newOrder.id} कन्फर्म हो गया!`
-            : `Order ${newOrder.id} placed!`
+        lang === 'hi'
+          ? `ऑर्डर ${newOrder.id} कैफ़े को भेज दिया गया!`
+          : `Order ${newOrder.id} sent live to ${cafeStore.name.en}!`
       );
 
       return newOrder;
     } finally {
       setIsSubmittingOrder(false);
     }
+  };
+
+  const deliveryPartnerUpdateStatus = async (
+    orderId: string,
+    nextStatus: 'picked_up' | 'delivered' | 'cancelled'
+  ) => {
+    const res = await deliveryPartnerUpdateOrderInSupabase(orderId, nextStatus);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Could not update delivery status.');
+      return;
+    }
+
+    const ts = nowTimeString();
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status: nextStatus,
+              deliveryPartnerId: res.deliveryPartnerId ?? o.deliveryPartnerId,
+              stageTimestamps: { ...o.stageTimestamps, [nextStatus]: ts },
+            }
+          : o
+      )
+    );
+    showToast(
+      nextStatus === 'picked_up'
+        ? `Order ${orderId} marked Picked Up!`
+        : nextStatus === 'delivered'
+        ? `Order ${orderId} marked Delivered!`
+        : `Order ${orderId} marked Cancelled.`
+    );
   };
 
   const updateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
@@ -1727,6 +1776,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         locations,
         stores,
         activeCafeStore,
+        selectedCafeStoreId,
+        selectCafeStore,
         products,
         deliveryPartners,
         customers,
@@ -1772,6 +1823,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveTrackerOrderId,
         placeCartOrder,
         updateOrderStatus,
+        deliveryPartnerUpdateStatus,
         assignOrderDeliveryPartner,
         assignOrderStore,
         updateOrderPaymentStatus,
@@ -1796,6 +1848,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toast,
         showToast,
         savedCustomer,
+        updateSavedCustomerProfile,
         authUser,
         isAuthLoading,
         userProfile,

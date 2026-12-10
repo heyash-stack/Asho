@@ -11,6 +11,7 @@ export interface UserProfile {
   id: string;
   email?: string | null;
   phone?: string | null;
+  fullName?: string | null;
   role: UserRole;
   storeId?: string | null;
   deliveryPartnerId?: string | null;
@@ -57,8 +58,7 @@ export type AppTab = 'home' | 'menu' | 'cart' | 'account';
 export type OrderStatus =
   | 'pending'
   | 'accepted'
-  | 'preparing'
-  | 'out_for_delivery'
+  | 'picked_up'
   | 'delivered'
   | 'cancelled';
 
@@ -193,6 +193,7 @@ export interface Order {
   paymentMode: PaymentMode;
   paymentStatus: PaymentStatus;
   upiRef?: string;
+  paymentProofUrl?: string;
   status: OrderStatus;
   stageTimestamps: Partial<Record<OrderStatus, string>>;
   items: OrderItemSnapshot[];

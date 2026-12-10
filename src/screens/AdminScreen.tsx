@@ -46,8 +46,7 @@ import {
 const ORDER_STATUSES: { id: OrderStatus; label: string; cls: string }[] = [
   { id: 'pending', label: 'Pending', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
   { id: 'accepted', label: 'Accepted', cls: 'bg-blue-50 text-blue-700' },
-  { id: 'preparing', label: 'Preparing', cls: 'bg-[#FFF7ED] text-[#EA580C]' },
-  { id: 'out_for_delivery', label: 'Out for Delivery', cls: 'bg-indigo-50 text-indigo-700' },
+  { id: 'picked_up', label: 'Picked Up', cls: 'bg-indigo-50 text-indigo-700' },
   { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
   { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
 ];
@@ -553,6 +552,35 @@ export const AdminScreen: React.FC = () => {
                               {order.landmark}
                             </span>
                           </p>
+                          {(order.customerLat != null || order.upiRef || order.paymentProofUrl) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {order.customerLat != null && order.customerLng != null && (
+                                <a
+                                  href={buildGoogleMapsUrl(order.customerLat, order.customerLng)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-[#EA580C] hover:underline"
+                                >
+                                  Customer GPS Map →
+                                </a>
+                              )}
+                              {order.upiRef && (
+                                <span className="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-[#E8ECF0] text-[#111827]">
+                                  UTR: {order.upiRef}
+                                </span>
+                              )}
+                              {order.paymentProofUrl && (
+                                <a
+                                  href={order.paymentProofUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-[#15803D] hover:underline"
+                                >
+                                  UPI Screenshot →
+                                </a>
+                              )}
+                            </div>
+                          )}
                           <p className="text-[12px] text-[#111827] pt-1 border-t border-[#E8ECF0]">
                             {order.items.map((i) => `${i.name.en} ×${i.quantity}`).join(', ')}
                           </p>

@@ -1,15 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, Clock, ExternalLink, MapPin, Star } from 'lucide-react';
+import {
+  ChevronRight,
+  Clock,
+  Crosshair,
+  ExternalLink,
+  Loader2,
+  MapPin,
+  Star,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { findNearestVillage } from '../utils/distance';
 
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
   pending: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
   accepted: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
-  preparing: { en: 'Preparing Fresh', hi: 'तैयार हो रहा है' },
-  out_for_delivery: { en: 'Out for Delivery', hi: 'डिलीवरी पर निकला' },
+  picked_up: { en: 'Picked Up by Rider', hi: 'डिलीवरी बॉय ने पिकअप किया' },
   delivered: { en: 'Delivered', hi: 'डिलीवर हो गया' },
   cancelled: { en: 'Cancelled', hi: 'रद्द हुआ' },
 };
@@ -23,46 +31,165 @@ const LOCKED_CATEGORIES = [
 export const HomeScreen: React.FC = () => {
   const {
     lang,
+    locations,
+    stores,
     activeCafeStore,
+    selectCafeStore,
     activeCafeCoords,
     products,
+    selectedVillageId,
+    hasChosenVillage,
     currentVillage,
+    selectVillage,
+    customerGpsCoords,
+    setCustomerGpsCoords,
     orders,
     setActiveTrackerOrderId,
+    showToast,
   } = useApp();
 
   const [selectedCat, setSelectedCat] = useState<string>('All');
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
 
-  const availableProducts = useMemo(
-    () => products.filter((p) => p.inStock !== false),
-    [products]
-  );
+  const cafeProducts = useMemo(() => {
+    const inStock = products.filter((p) => p.inStock !== false);
+    if (stores.length <= 1) return inStock;
+    const matched = inStock.filter((p) => p.storeId === activeCafeStore.id);
+    return matched.length > 0 ? matched : inStock;
+  }, [products, stores.length, activeCafeStore.id]);
 
   const menuTabs = useMemo(() => {
-    const cats = Array.from(new Set(availableProducts.map((p) => p.category)));
+    const cats = Array.from(new Set(cafeProducts.map((p) => p.category)));
     return ['All', ...cats];
-  }, [availableProducts]);
+  }, [cafeProducts]);
 
   const displayedProducts = useMemo(() => {
-    if (selectedCat === 'All') return availableProducts;
-    return availableProducts.filter((p) => p.category === selectedCat);
-  }, [availableProducts, selectedCat]);
+    if (selectedCat === 'All') return cafeProducts;
+    return cafeProducts.filter((p) => p.category === selectedCat);
+  }, [cafeProducts, selectedCat]);
 
   const activeOrder = orders.find(
     (o) => o.status !== 'delivered' && o.status !== 'cancelled'
   );
 
-  // Display ChahaChillum Cafe if default seeded name hasn't been customized
-  const displayCafeName =
-    activeCafeStore.name.en === 'Asho Town Cafe'
+  const formatStoreName = (en: string, hi: string) =>
+    en === 'Asho Town Cafe'
       ? lang === 'hi'
         ? 'चाहाचिलम कैफ़े'
         : 'ChahaChillum Cafe'
-      : activeCafeStore.name[lang];
+      : lang === 'hi'
+      ? hi
+      : en;
+
+  const displayCafeName = formatStoreName(activeCafeStore.name.en, activeCafeStore.name.hi);
+
+  const handleAutoDetectGps = () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      showToast('Auto-Detect GPS requires HTTPS. Select your village from the dropdown.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      showToast('GPS not supported on this browser. Select your village from the dropdown.');
+      return;
+    }
+
+    setIsDetectingGps(true);
+    const onSuccess = (pos: GeolocationPosition) => {
+      const coords = {
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lng: Number(pos.coords.longitude.toFixed(6)),
+      };
+      setCustomerGpsCoords(coords);
+      const nearest = findNearestVillage(coords, locations);
+      if (nearest) {
+        selectVillage(nearest.id);
+      } else {
+        showToast('Live GPS location detected!');
+      }
+      setIsDetectingGps(false);
+    };
+
+    const onError = (err: GeolocationPositionError) => {
+      showToast(
+        err.code === 1
+          ? 'Location permission denied. Select your village from the dropdown.'
+          : 'Could not detect GPS right now. Select your village from the dropdown.'
+      );
+      setIsDetectingGps(false);
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (firstErr) => {
+        if (firstErr.code === 1) {
+          onError(firstErr);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(onSuccess, onError, {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: 300000,
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+    );
+  };
 
   return (
     <div className="px-4 pt-3.5 pb-28 space-y-5">
-      {/* Subtle Live Active Order Card */}
+      {/* Simple Village Dropdown + Auto-Detect GPS Selector */}
+      <section className="card-surface rounded-2xl p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="home-village-select"
+            className="text-[11px] font-semibold text-[#6B7280] flex items-center gap-1"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#EA580C]" />
+            <span>{lang === 'hi' ? 'अपना गाँव / क्षेत्र चुनें' : 'Delivery Village / Area'}</span>
+          </label>
+          {customerGpsCoords && (
+            <span className="text-[10px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2 py-0.5 rounded-full">
+              GPS Live ✓
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            id="home-village-select"
+            value={hasChosenVillage ? selectedVillageId : ''}
+            onChange={(e) => {
+              if (e.target.value) selectVillage(e.target.value);
+            }}
+            className="flex-1 min-w-0 rounded-xl border border-[#E8ECF0] bg-[#F5F7FA] focus:bg-white px-3 py-2 text-[13px] font-semibold text-[#111827] focus:outline-none focus:border-[#EA580C]"
+          >
+            <option value="">
+              {lang === 'hi' ? '-- गाँव चुनें (13 क्षेत्र) --' : '-- Select Village (13 Areas) --'}
+            </option>
+            {locations.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name[lang]} ({v.etaRange})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={isDetectingGps}
+            onClick={handleAutoDetectGps}
+            className="shrink-0 px-3 py-2 rounded-xl bg-[#FFF7ED] hover:bg-orange-100 border border-orange-200 text-[#C2410C] text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60"
+          >
+            {isDetectingGps ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Crosshair className="w-3.5 h-3.5" />
+            )}
+            <span>{isDetectingGps ? 'GPS...' : 'Auto GPS'}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Live Active Order Card */}
       {activeOrder && (
         <button
           type="button"
@@ -93,7 +220,6 @@ export const HomeScreen: React.FC = () => {
       {/* Clean 4-Column Compact Categories Grid */}
       <section>
         <div className="grid grid-cols-4 gap-2.5">
-          {/* Active Category: Cafe */}
           <Link
             to="/menu"
             className="flex flex-col items-center text-center bg-white rounded-2xl border border-[#EA580C]/40 shadow-[0_2px_8px_rgba(234,88,12,0.08)] py-2.5 px-1.5 transition hover:border-[#EA580C]"
@@ -109,7 +235,6 @@ export const HomeScreen: React.FC = () => {
             </span>
           </Link>
 
-          {/* Muted Upcoming Categories: Grocery, Medicine, Clothes */}
           {LOCKED_CATEGORIES.map((cat) => (
             <div
               key={cat.id}
@@ -130,9 +255,48 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
+      {/* Active Cafes Switcher (Displayed when more than 1 active cafe exists) */}
+      {stores.length > 1 && (
+        <section className="space-y-2">
+          <p className="text-[12px] font-bold text-[#111827]">
+            {lang === 'hi' ? 'उपलब्ध कैफ़े चुनें' : 'Active Cafes'} ({stores.length})
+          </p>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {stores.map((st) => {
+              const selected = st.id === activeCafeStore.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    selectCafeStore(st.id);
+                    setSelectedCat('All');
+                  }}
+                  className={`shrink-0 px-3.5 py-2 rounded-xl border text-left transition ${
+                    selected
+                      ? 'bg-[#111827] text-white border-[#111827]'
+                      : 'bg-white text-[#111827] border-[#E8ECF0] hover:border-[#EA580C]/40'
+                  }`}
+                >
+                  <p className="text-[12px] font-bold leading-tight">
+                    {formatStoreName(st.name.en, st.name.hi)}
+                  </p>
+                  <p
+                    className={`text-[10px] mt-0.5 ${
+                      selected ? 'text-slate-300' : st.isOpen ? 'text-[#15803D]' : 'text-[#991B1B]'
+                    }`}
+                  >
+                    {st.isOpen ? '● Open' : '● Closed'} • {st.rating.toFixed(1)}★
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Realistic Restaurant-Style Hero Cafe Card ("ChahaChillum Cafe") */}
       <section className="card-surface rounded-2xl overflow-hidden">
-        {/* Crisp Cafe Cover Banner (Editorial Culinary Illustration) */}
         <Link to="/menu" className="block relative h-36 bg-[#291C15] overflow-hidden group">
           <svg
             viewBox="0 0 480 180"
@@ -143,7 +307,6 @@ export const HomeScreen: React.FC = () => {
             <rect width="480" height="180" fill="#2A1D16" />
             <circle cx="385" cy="90" r="115" fill="#3D281D" />
             <circle cx="385" cy="90" r="78" fill="#523524" />
-            {/* Warm steaming kulhad cup silhouette */}
             <path d="M352 84h66l-8 56c-1 7-7 12-14 12h-22c-7 0-13-5-14-12l-8-56z" fill="#EA580C" />
             <ellipse cx="385" cy="84" rx="33" ry="7" fill="#FB923C" />
             <path
@@ -154,14 +317,11 @@ export const HomeScreen: React.FC = () => {
               fill="none"
               opacity="0.8"
             />
-            {/* Subtle table line */}
             <line x1="0" y1="154" x2="480" y2="154" stroke="#473124" strokeWidth="2" />
           </svg>
 
-          {/* Subtle dark scrim for crisp text legibility */}
           <div className="absolute inset-0 bg-gradient-to-r from-[#1A120D]/90 via-[#1A120D]/55 to-transparent" />
 
-          {/* Floating Status Pill & Village Delivery Badge */}
           <div className="absolute top-3 left-3.5 right-3.5 flex items-center justify-between gap-2">
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
@@ -180,7 +340,6 @@ export const HomeScreen: React.FC = () => {
             </span>
           </div>
 
-          {/* Editorial Headline inside Banner */}
           <div className="absolute bottom-3 left-3.5 right-24 text-white">
             <p className="text-[11px] font-medium text-orange-200">
               {lang === 'hi' ? 'गरमा-गरम चाय • मोमोज़ • स्नैक्स' : 'Kulhad Chai • Momos • Fast Food'}
@@ -243,12 +402,11 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
 
-      {/* Cafe Closed Notice */}
       {!activeCafeStore.isOpen && (
         <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[12px] font-medium text-[#991B1B]">
           {lang === 'hi'
-            ? 'चाहाचिलम कैफ़े अभी बंद है। खुलने पर आप तुरंत ऑर्डर कर पाएंगे।'
-            : 'ChahaChillum Cafe is currently closed for new orders. You can still browse the menu.'}
+            ? `${displayCafeName} अभी बंद है। खुलने पर आप तुरंत ऑर्डर कर पाएंगे।`
+            : `${displayCafeName} is currently closed for new orders. You can still browse the menu.`}
         </div>
       )}
 
@@ -256,14 +414,13 @@ export const HomeScreen: React.FC = () => {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-[16px] font-bold text-[#111827]">
-            {lang === 'hi' ? 'लोकप्रिय मेन्यू' : 'Recommended Menu'}
+            {lang === 'hi' ? 'लोकप्रिय मेन्यू' : `${displayCafeName} Menu`}
           </h2>
           <span className="text-[12px] text-[#6B7280] tabular-nums">
             {displayedProducts.length} {lang === 'hi' ? 'आइटम' : 'items'}
           </span>
         </div>
 
-        {/* Clean Category Filter Chips */}
         <div className="flex gap-2 overflow-x-auto no-scrollbar">
           {menuTabs.map((cat) => {
             const active = selectedCat === cat;
@@ -284,7 +441,6 @@ export const HomeScreen: React.FC = () => {
           })}
         </div>
 
-        {/* Horizontal Menu Cards inside Crisp White Container */}
         <div className="card-surface rounded-2xl overflow-hidden divide-y divide-[#E8ECF0]">
           {displayedProducts.map((prod) => (
             <ProductCard key={prod.id} product={prod} />

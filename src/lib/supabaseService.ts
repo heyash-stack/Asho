@@ -133,6 +133,7 @@ interface DbUserProfileRow {
   id: string;
   email?: string | null;
   phone?: string | null;
+  full_name?: string | null;
   role: UserRole;
   store_id?: string | null;
   delivery_partner_id?: string | null;
@@ -198,6 +199,7 @@ export interface DbOrderRow {
   payment_mode: 'cod' | 'upi';
   payment_status?: PaymentStatus | null;
   upi_ref?: string | null;
+  payment_proof_url?: string | null;
   status?: string | null;
   stage?: string | null;
   stage_timestamps?: Partial<Record<OrderStatus, string>> | null;
@@ -216,9 +218,8 @@ export interface DbOrderRow {
 }
 
 export function normalizeOrderStatus(raw?: string | null): OrderStatus {
-  if (raw === 'accepted') return 'accepted';
-  if (raw === 'preparing' || raw === 'packed') return 'preparing';
-  if (raw === 'out_for_delivery') return 'out_for_delivery';
+  if (raw === 'accepted' || raw === 'preparing' || raw === 'packed') return 'accepted';
+  if (raw === 'picked_up' || raw === 'out_for_delivery') return 'picked_up';
   if (raw === 'delivered') return 'delivered';
   if (raw === 'cancelled') return 'cancelled';
   return 'pending';
@@ -318,6 +319,7 @@ function mapUserProfileRow(row: DbUserProfileRow): UserProfile {
     id: row.id,
     email: row.email ?? null,
     phone: row.phone ?? null,
+    fullName: row.full_name ?? null,
     role: row.role || 'customer',
     storeId: row.store_id ?? null,
     deliveryPartnerId: row.delivery_partner_id ?? null,
@@ -388,6 +390,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     paymentStatus:
       row.payment_status ?? (row.payment_mode === 'cod' ? 'cod_pending' : 'pending'),
     upiRef: row.upi_ref ?? undefined,
+    paymentProofUrl: sanitizeSafeImageUrl(row.payment_proof_url),
     status,
     stageTimestamps: row.stage_timestamps ?? {},
     items: (row.order_items ?? []).map((it) => ({
@@ -685,6 +688,38 @@ export async function uploadMenuImage(
 }
 
 /**
+ * Validates & uploads a customer UPI payment screenshot (JPG/PNG/WEBP <= 2 MB) to `payment-proofs`.
+ */
+export async function uploadPaymentProof(
+  file: File
+): Promise<{ publicUrl: string | null; errorMessage?: string }> {
+  const check = validateMenuImageFile(file);
+  if (!check.valid) {
+    return { publicUrl: null, errorMessage: check.error };
+  }
+  if (!supabase) {
+    return { publicUrl: null, errorMessage: 'Supabase is not configured' };
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
+  const storagePath = `proofs/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+
+  const { error } = await supabase.storage.from('payment-proofs').upload(storagePath, file, {
+    contentType: file.type,
+    cacheControl: '3600',
+    upsert: false,
+  });
+
+  if (error) {
+    return { publicUrl: null, errorMessage: error.message };
+  }
+
+  const { data } = supabase.storage.from('payment-proofs').getPublicUrl(storagePath);
+  return { publicUrl: sanitizeSafeImageUrl(data.publicUrl) ?? null };
+}
+
+/**
  * Checks COD eligibility, per-user free delivery, and defaulter status via `check_cod_eligibility` RPC.
  */
 export async function checkCustomerDefaulterInSupabase(
@@ -723,7 +758,10 @@ export interface VerifiedOrderRpcResult {
     subtotal: number;
     deliveryFee: number;
     distanceKm?: number | null;
+    customerLat?: number | null;
+    customerLng?: number | null;
     freeDeliveryApplied?: boolean;
+    paymentProofUrl?: string;
     total: number;
     paymentStatus: PaymentStatus;
     status: OrderStatus;
@@ -733,7 +771,7 @@ export interface VerifiedOrderRpcResult {
 
 /**
  * Calls server-side PostgreSQL RPC `create_verified_order` so prices, Haversine ₹10/km delivery fees,
- * Admin COD permissions, Admin free delivery controls, and totals are ALWAYS computed strictly from DB.
+ * Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
  */
 export async function createVerifiedOrderInSupabase(params: {
   locationId: string;
@@ -743,13 +781,16 @@ export async function createVerifiedOrderInSupabase(params: {
   landmark: string;
   paymentMode: PaymentMode;
   upiRef?: string;
+  paymentProofUrl?: string;
   items: { productId: string; quantity: number }[];
   customerLat?: number | null;
   customerLng?: number | null;
 }): Promise<VerifiedOrderRpcResult> {
-  if (!supabase) return { savedToSupabase: false };
+  if (!supabase) {
+    return { savedToSupabase: false, errorMessage: 'Supabase client is not configured.' };
+  }
 
-  const { data, error } = await supabase.rpc('create_verified_order', {
+  const baseArgs = {
     p_location_id: params.locationId,
     p_store_id: params.storeId,
     p_customer_name: sanitizeText(params.customerName, 80),
@@ -763,7 +804,19 @@ export async function createVerifiedOrderInSupabase(params: {
     })),
     p_customer_lat: params.customerLat ?? null,
     p_customer_lng: params.customerLng ?? null,
+  };
+
+  let { data, error } = await supabase.rpc('create_verified_order', {
+    ...baseArgs,
+    p_payment_proof_url: sanitizeSafeImageUrl(params.paymentProofUrl) ?? null,
   });
+
+  // Backward-compatible retry if `lifecycle_v3.sql` hasn't been applied yet (10-arg RPC)
+  if (error && error.message.toLowerCase().includes('create_verified_order')) {
+    const retry = await supabase.rpc('create_verified_order', baseArgs);
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     console.warn('create_verified_order RPC failed:', error.message);
@@ -775,7 +828,10 @@ export async function createVerifiedOrderInSupabase(params: {
     subtotal: number;
     delivery_fee: number;
     distance_km?: number | null;
+    customer_lat?: number | null;
+    customer_lng?: number | null;
     free_delivery_applied?: boolean;
+    payment_proof_url?: string | null;
     total: number;
     payment_status: PaymentStatus;
     status: OrderStatus;
@@ -788,12 +844,42 @@ export async function createVerifiedOrderInSupabase(params: {
       subtotal: parsed.subtotal,
       deliveryFee: parsed.delivery_fee,
       distanceKm: parsed.distance_km != null ? Number(parsed.distance_km) : null,
+      customerLat: parsed.customer_lat ?? params.customerLat ?? null,
+      customerLng: parsed.customer_lng ?? params.customerLng ?? null,
       freeDeliveryApplied: Boolean(parsed.free_delivery_applied),
+      paymentProofUrl: sanitizeSafeImageUrl(parsed.payment_proof_url) ?? params.paymentProofUrl,
       total: parsed.total,
       paymentStatus: parsed.payment_status,
       status: normalizeOrderStatus(parsed.status),
     },
   };
+}
+
+/**
+ * Delivery Partner claims an `accepted` order as `picked_up` or marks it `delivered` / `cancelled`.
+ */
+export async function deliveryPartnerUpdateOrderInSupabase(
+  orderId: string,
+  nextStatus: 'picked_up' | 'delivered' | 'cancelled'
+): Promise<{ ok: boolean; deliveryPartnerId?: string | null; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured' };
+
+  const { data, error } = await supabase.rpc('delivery_partner_update_order', {
+    p_order_id: orderId,
+    p_next_status: nextStatus,
+  });
+
+  if (error) {
+    // Fallback to direct table update if `lifecycle_v3.sql` RPC isn't installed yet
+    const direct = await updateOrderInSupabase(orderId, { status: nextStatus });
+    if (!direct.ok) {
+      return { ok: false, errorMessage: error.message };
+    }
+    return { ok: true };
+  }
+
+  const res = data as { delivery_partner_id?: string | null } | null;
+  return { ok: true, deliveryPartnerId: res?.delivery_partner_id ?? null };
 }
 
 export async function updateOrderInSupabase(

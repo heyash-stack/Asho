@@ -33,10 +33,11 @@ export const DeliveryPanelScreen: React.FC = () => {
   const {
     activeCafeStore,
     activeCafeCoords,
+    locations,
     deliveryPartners,
     orders,
     getCustomerByPhone,
-    updateOrderStatus,
+    deliveryPartnerUpdateStatus,
     submitDeliveryCustomerRating,
     refreshOrdersFromSupabase,
     authUser,
@@ -72,18 +73,26 @@ export const DeliveryPanelScreen: React.FC = () => {
 
   const myOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (partner) {
-        const isMine = o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone;
-        if (!isMine) return false;
-      } else if (isAdmin) {
-        if (!o.deliveryPartnerId && !o.rider?.name) return false;
-      } else {
+      if (filterMode === 'assigned') {
+        // Show ALL `accepted` orders ready for pickup + this rider's `picked_up` orders
+        if (o.status === 'accepted') return true;
+        if (o.status === 'picked_up') {
+          if (isAdmin) return true;
+          if (!partner) return true;
+          return (
+            !o.deliveryPartnerId ||
+            o.deliveryPartnerId === partner.id ||
+            o.rider?.phone === partner.phone
+          );
+        }
         return false;
       }
-      if (filterMode === 'assigned') {
-        return o.status !== 'delivered' && o.status !== 'cancelled';
-      }
-      return o.status === 'delivered' || o.status === 'cancelled';
+
+      // Completed tab (`delivered` / `cancelled`)
+      if (o.status !== 'delivered' && o.status !== 'cancelled') return false;
+      if (isAdmin) return true;
+      if (!partner) return true;
+      return o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone;
     });
   }, [orders, partner, isAdmin, filterMode]);
 
@@ -290,7 +299,7 @@ export const DeliveryPanelScreen: React.FC = () => {
                 : 'No completed deliveries yet'}
             </p>
             <p className="text-[12px] text-[#6B7280]">
-              Orders assigned to {displayName} from /shop or /admin will appear here.
+              Orders accepted by ChahaChillum Cafe appear here live for pickup & delivery.
             </p>
           </div>
         ) : (
@@ -299,6 +308,10 @@ export const DeliveryPanelScreen: React.FC = () => {
               const cust = getCustomerByPhone(order.customerPhone);
               const isDefaulter = Boolean(cust?.isDefaulter);
               const isUpiPaid = order.paymentMode === 'upi' && order.paymentStatus === 'paid';
+              const matchedVillage = locations.find((v) => v.id === order.villageId);
+              const navLat = order.customerLat ?? matchedVillage?.latitude ?? null;
+              const navLng = order.customerLng ?? matchedVillage?.longitude ?? null;
+              const hasLivePin = order.customerLat != null && order.customerLng != null;
 
               return (
                 <div
@@ -378,6 +391,24 @@ export const DeliveryPanelScreen: React.FC = () => {
                           {order.landmark}
                         </span>
                       </p>
+
+                      {/* Clickable Google Maps Navigation Link using Customer's Shared Live Coordinates */}
+                      {navLat != null && navLng != null && (
+                        <a
+                          href={buildGoogleMapsUrl(navLat, navLng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1.5 w-full py-2 px-3 rounded-lg bg-white hover:bg-[#FFF7ED] border border-orange-200 text-[#C2410C] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          <span>
+                            {hasLivePin
+                              ? 'Navigate to Customer (Live GPS)'
+                              : 'Navigate to Village (Google Maps)'}
+                          </span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
                     </div>
 
                     <p className="text-[12px] text-[#6B7280]">
@@ -387,34 +418,35 @@ export const DeliveryPanelScreen: React.FC = () => {
 
                   {order.status !== 'delivered' && order.status !== 'cancelled' && (
                     <div className="space-y-2 pt-2 border-t border-[#E8ECF0]">
-                      {order.status !== 'out_for_delivery' && (
-                        <button
-                          type="button"
-                          onClick={() => void updateOrderStatus(order.id, 'out_for_delivery')}
-                          className="w-full py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Bike className="w-4 h-4" />
-                          Out for Delivery
-                        </button>
-                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={() => openMandatoryRatingModal(order, 'delivered')}
-                          className="py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                          disabled={order.status === 'picked_up'}
+                          onClick={() => void deliveryPartnerUpdateStatus(order.id, 'picked_up')}
+                          className="py-2.5 px-3 rounded-xl bg-[#111827] hover:bg-slate-800 disabled:opacity-45 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                          Delivered
+                          <Bike className="w-4 h-4" />
+                          <span>
+                            {order.status === 'picked_up' ? 'Picked Up ✓' : 'Mark Picked Up'}
+                          </span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => openMandatoryRatingModal(order, 'cancelled')}
-                          className="py-2.5 px-3 rounded-xl bg-[#FEF2F2] hover:bg-red-100 border border-[#FECACA] text-[#991B1B] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                          onClick={() => openMandatoryRatingModal(order, 'delivered')}
+                          className="py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1 transition"
                         >
-                          <XCircle className="w-4 h-4" />
-                          Refused
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Mark Delivered</span>
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => openMandatoryRatingModal(order, 'cancelled')}
+                        className="w-full py-1.5 px-3 rounded-xl bg-[#FEF2F2] hover:bg-red-100 border border-[#FECACA] text-[#991B1B] text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Customer Refused / Cancel</span>
+                      </button>
                     </div>
                   )}
                 </div>

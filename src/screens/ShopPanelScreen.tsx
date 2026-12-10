@@ -28,6 +28,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import {
   sanitizePrice,
   sanitizeText,
@@ -42,9 +43,8 @@ const STATUS_META: {
   cls: string;
 }[] = [
   { id: 'pending', label: 'Pending', nextLabel: 'Accept Order', nextStatus: 'accepted', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
-  { id: 'accepted', label: 'Accepted', nextLabel: 'Start Preparing', nextStatus: 'preparing', cls: 'bg-blue-50 text-blue-700' },
-  { id: 'preparing', label: 'Preparing', nextLabel: 'Out for Delivery', nextStatus: 'out_for_delivery', cls: 'bg-[#FFF7ED] text-[#EA580C]' },
-  { id: 'out_for_delivery', label: 'Out for Delivery', nextLabel: 'Mark Delivered', nextStatus: 'delivered', cls: 'bg-indigo-50 text-indigo-700' },
+  { id: 'accepted', label: 'Accepted', nextLabel: 'Mark Picked Up', nextStatus: 'picked_up', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'picked_up', label: 'Picked Up', nextLabel: 'Mark Delivered', nextStatus: 'delivered', cls: 'bg-indigo-50 text-indigo-700' },
   { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
   { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
 ];
@@ -430,7 +430,8 @@ export const ShopPanelScreen: React.FC = () => {
                 [
                   { id: 'active', label: 'Active' },
                   { id: 'pending', label: 'Pending' },
-                  { id: 'preparing', label: 'Preparing' },
+                  { id: 'accepted', label: 'Accepted' },
+                  { id: 'picked_up', label: 'Picked Up' },
                   { id: 'delivered', label: 'Delivered' },
                   { id: 'all', label: 'All Orders' },
                 ] as const
@@ -533,6 +534,33 @@ export const ShopPanelScreen: React.FC = () => {
                             {order.landmark}
                           </span>
                         </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {order.customerLat != null && order.customerLng != null && (
+                            <a
+                              href={buildGoogleMapsUrl(order.customerLat, order.customerLng)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-semibold text-[#EA580C] hover:underline"
+                            >
+                              Customer Live Map →
+                            </a>
+                          )}
+                          {order.upiRef && (
+                            <span className="text-[10px] font-mono bg-white px-2 py-0.5 rounded border border-[#E8ECF0] text-[#111827]">
+                              UTR: {order.upiRef}
+                            </span>
+                          )}
+                          {order.paymentProofUrl && (
+                            <a
+                              href={order.paymentProofUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] font-semibold text-[#15803D] hover:underline"
+                            >
+                              View UPI Screenshot →
+                            </a>
+                          )}
+                        </div>
                       </div>
 
                       {/* Items List */}

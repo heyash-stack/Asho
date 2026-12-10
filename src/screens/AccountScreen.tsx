@@ -19,9 +19,8 @@ import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 const STATUS_PILL: Record<OrderStatus, { label: { en: string; hi: string }; cls: string }> = {
   pending: { label: { en: 'Order Placed', hi: 'प्राप्त' }, cls: 'bg-[#FFF7ED] text-[#C2410C]' },
   accepted: { label: { en: 'Accepted', hi: 'स्वीकृत' }, cls: 'bg-blue-50 text-blue-700' },
-  preparing: { label: { en: 'Preparing', hi: 'तैयार हो रहा' }, cls: 'bg-[#FFF7ED] text-[#EA580C]' },
-  out_for_delivery: {
-    label: { en: 'Out for Delivery', hi: 'रास्ते में' },
+  picked_up: {
+    label: { en: 'Picked Up', hi: 'पिकअप हुआ' },
     cls: 'bg-indigo-50 text-indigo-700',
   },
   delivered: { label: { en: 'Delivered', hi: 'डिलीवर' }, cls: 'bg-[#F0FDF4] text-[#15803D]' },
@@ -73,7 +72,7 @@ export const AccountScreen: React.FC = () => {
                   ? authUser.email || authUser.phone
                   : security.verifiedPhone
                     ? `Verified: +91 ${security.verifiedPhone}`
-                    : 'Sign in with Phone OTP or Email'}
+                    : 'Sign in with Email & Password'}
             </p>
           </div>
           <button
