@@ -71,6 +71,70 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
 
 /** Asho order desk WhatsApp number (country code + 10-digit mobile). */
 export const ORDER_WHATSAPP_NUMBER = '917037313650';
+export const ASHO_SUPPORT_PHONE = '7037313650';
+
+const CUSTOMER_STATUS_LABELS: Record<Order['status'], string> = {
+  pending: 'Received (Awaiting Confirmation)',
+  accepted: 'Confirmed',
+  picked_up: 'Out for Delivery',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+const CUSTOMER_STATUS_EMOJI: Record<Order['status'], string> = {
+  pending: '🕒',
+  accepted: '✅',
+  picked_up: '🛵',
+  delivered: '🎉',
+  cancelled: '❌',
+};
+
+/**
+ * Message sent by Admin / Delivery Partner to the customer with the latest order status.
+ */
+export function formatCustomerStatusUpdateMessage(
+  order: Order,
+  partner?: { name: string; phone?: string | null } | null
+): string {
+  const statusLabel = CUSTOMER_STATUS_LABELS[order.status] ?? order.status;
+  const statusEmoji = CUSTOMER_STATUS_EMOJI[order.status] ?? '📦';
+  const paymentLabel =
+    order.paymentMode === 'cod'
+      ? 'Cash on Delivery (COD)'
+      : order.paymentStatus === 'paid'
+      ? 'UPI (Paid ✓)'
+      : 'UPI';
+
+  const partnerLines = partner?.name
+    ? [
+        `🛵 *Delivery Partner:* ${partner.name}`,
+        partner.phone ? `📞 *Partner Phone:* ${partner.phone}` : null,
+      ]
+    : [`🛵 *Delivery Partner:* Will be assigned shortly`];
+
+  return [
+    `Hello ${order.customerName}, 👋`,
+    ``,
+    `☕ *Asho Order Update*`,
+    `🆔 Order ID: *${order.id}*`,
+    `${statusEmoji} *Status:* ${statusLabel}`,
+    `💰 *Total Amount:* ₹${order.total} (${paymentLabel})`,
+    ...partnerLines,
+    ``,
+    `For any help, contact Asho Support at ${ASHO_SUPPORT_PHONE}.`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+}
+
+/** Builds `https://wa.me/91<customer_phone>?text=...` with the latest status update. */
+export function buildCustomerStatusUpdateUrl(
+  order: Order,
+  partner?: { name: string; phone?: string | null } | null
+): string {
+  const ten = order.customerPhone.replace(/\D/g, '').slice(-10);
+  return buildWhatsAppUrl(`91${ten}`, formatCustomerStatusUpdateMessage(order, partner));
+}
 
 /** Builds `https://wa.me/917037313650?text=...` pre-filled with the full order summary. */
 export function buildOrderWhatsAppUrl(order: Order, lang: Language): string {

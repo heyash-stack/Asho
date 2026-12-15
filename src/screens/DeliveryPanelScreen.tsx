@@ -8,6 +8,7 @@ import {
   ExternalLink,
   LogOut,
   MapPin,
+  MessageCircle,
   Navigation,
   Package,
   Phone,
@@ -20,6 +21,7 @@ import { useApp } from '../context/AppContext';
 import { Order } from '../types';
 import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
+import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -313,6 +315,16 @@ export const DeliveryPanelScreen: React.FC = () => {
               const navLat = order.customerLat ?? matchedVillage?.latitude ?? null;
               const navLng = order.customerLng ?? matchedVillage?.longitude ?? null;
               const hasLivePin = order.customerLat != null && order.customerLng != null;
+              const assignedPartner = order.deliveryPartnerId
+                ? deliveryPartners.find((dp) => dp.id === order.deliveryPartnerId)
+                : undefined;
+              const waPartner = order.rider?.name
+                ? { name: order.rider.name, phone: order.rider.phone }
+                : assignedPartner
+                ? { name: assignedPartner.name, phone: assignedPartner.phone }
+                : partner && order.status !== 'pending'
+                ? { name: partner.name, phone: partner.phone }
+                : null;
 
               return (
                 <div
@@ -415,6 +427,16 @@ export const DeliveryPanelScreen: React.FC = () => {
                     <p className="text-[12px] text-[#6B7280]">
                       {order.items.map((i) => `${i.name.en} ×${i.quantity}`).join(', ')}
                     </p>
+
+                    <a
+                      href={buildCustomerStatusUpdateUrl(order, waPartner)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full py-2 rounded-xl bg-[#25D366] hover:bg-[#1EBE5A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>Send WhatsApp Update</span>
+                    </a>
                   </div>
 
                   {order.status !== 'delivered' && order.status !== 'cancelled' && (

@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  MessageCircle,
   Pencil,
   Phone,
   Plus,
@@ -35,6 +36,7 @@ import { OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
 import {
   sanitizePhone,
   sanitizePrice,
@@ -495,6 +497,14 @@ export const AdminScreen: React.FC = () => {
                   const stMeta =
                     ORDER_STATUSES.find((s) => s.id === order.status) ?? ORDER_STATUSES[0];
                   const isDefaulter = Boolean(getCustomerByPhone(order.customerPhone)?.isDefaulter);
+                  const assignedPartner = order.deliveryPartnerId
+                    ? deliveryPartners.find((dp) => dp.id === order.deliveryPartnerId)
+                    : undefined;
+                  const waPartner = order.rider?.name
+                    ? { name: order.rider.name, phone: order.rider.phone }
+                    : assignedPartner
+                    ? { name: assignedPartner.name, phone: assignedPartner.phone }
+                    : null;
 
                   return (
                     <div
@@ -659,6 +669,16 @@ export const AdminScreen: React.FC = () => {
                             <Eye className="w-4 h-4" />
                           </button>
                         </div>
+
+                        <a
+                          href={buildCustomerStatusUpdateUrl(order, waPartner)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full py-2 rounded-xl bg-[#25D366] hover:bg-[#1EBE5A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>Send WhatsApp Update</span>
+                        </a>
                       </div>
                     </div>
                   );
