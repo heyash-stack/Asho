@@ -51,8 +51,10 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
     ``,
     `👤 *Customer:* ${order.customerName}`,
     `📱 *Phone:* ${order.customerPhone}`,
-    `📍 *Village:* ${villageLabel}`,
-    `🏠 *Landmark:* ${order.landmark}`,
+    `📍 *Address:* ${order.landmark}, ${villageLabel}`,
+    order.customerLat != null && order.customerLng != null
+      ? `🗺️ *Location:* https://www.google.com/maps?q=${order.customerLat},${order.customerLng}`
+      : null,
     ``,
     `🍽️ *Items:*`,
     ...itemLines,
@@ -65,6 +67,14 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
   ]
     .filter((line): line is string => line !== null)
     .join('\n');
+}
+
+/** Asho order desk WhatsApp number (country code + 10-digit mobile). */
+export const ORDER_WHATSAPP_NUMBER = '917037313650';
+
+/** Builds `https://wa.me/917037313650?text=...` pre-filled with the full order summary. */
+export function buildOrderWhatsAppUrl(order: Order, lang: Language): string {
+  return buildWhatsAppUrl(ORDER_WHATSAPP_NUMBER, formatWhatsAppOrderSummary(order, lang));
 }
 
 export function buildWhatsAppUrl(phoneWithCountryCode: string, message: string): string {

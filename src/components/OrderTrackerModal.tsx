@@ -15,8 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
-import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
-import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
+import { buildOrderWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import { buildUpiIntentUrl, DEFAULT_UPI_ID } from '../utils/upi';
 import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 
@@ -55,7 +54,6 @@ const TRACKER_STEPS: {
 export const OrderTrackerModal: React.FC = () => {
   const {
     lang,
-    stores,
     orders,
     activeTrackerOrderId,
     setActiveTrackerOrderId,
@@ -74,8 +72,7 @@ export const OrderTrackerModal: React.FC = () => {
   const isCancelled = order.status === 'cancelled';
   const currentIdx = TRACKER_STEPS.findIndex((s) => s.id === order.status);
   const waSummary = formatWhatsAppOrderSummary(order, lang);
-  const matchedStore = stores.find((s) => s.id === order.storeId);
-  const storeWhatsapp = matchedStore?.whatsapp || DEFAULT_DISPATCH_WHATSAPP;
+  const orderWhatsAppUrl = buildOrderWhatsAppUrl(order, lang);
 
   const handleCopy = async () => {
     try {
@@ -144,6 +141,35 @@ export const OrderTrackerModal: React.FC = () => {
 
         {/* Scrollable Content */}
         <div className="p-4 overflow-y-auto space-y-3.5">
+          {/* Order Confirmation Banner + Send Order on WhatsApp */}
+          {!isCancelled && order.status !== 'delivered' && (
+            <div className="card-surface rounded-2xl p-4 space-y-3 border-green-200">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-full bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-heading text-[14px] font-bold text-[#111827]">
+                    {lang === 'hi' ? 'ऑर्डर सफलतापूर्वक हो गया!' : 'Order Placed Successfully!'}
+                  </p>
+                  <p className="text-[12px] text-[#6B7280] mt-0.5">
+                    {lang === 'hi'
+                      ? `ऑर्डर ID ${order.id} • तेज़ कन्फर्मेशन के लिए WhatsApp पर भेजें।`
+                      : `Order ID ${order.id} • Send it on WhatsApp for faster confirmation.`}
+                  </p>
+                </div>
+              </div>
+              <a
+                href={orderWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5A] text-white text-[14px] font-bold inline-flex items-center justify-center gap-2 transition"
+              >
+                <MessageCircle className="w-5 h-5" />
+                <span>{lang === 'hi' ? 'WhatsApp पर ऑर्डर भेजें' : 'Send Order on WhatsApp'}</span>
+              </a>
+            </div>
+          )}
           {/* Vertical Step Tracker Card */}
           {isCancelled ? (
             <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-2xl p-4 flex items-center gap-3 text-[#991B1B]">
@@ -354,21 +380,23 @@ export const OrderTrackerModal: React.FC = () => {
             </p>
           </div>
 
-          {/* WhatsApp Share */}
+          {/* WhatsApp Share (secondary, after delivery/cancellation) + Copy */}
           <div className="flex gap-2">
+            {(isCancelled || order.status === 'delivered') && (
             <a
-              href={buildWhatsAppUrl(storeWhatsapp, waSummary)}
+              href={orderWhatsAppUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex-1 py-2.5 px-3 rounded-xl bg-white border border-[#E8ECF0] hover:bg-[#F0FDF4] text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-1.5 transition"
             >
               <MessageCircle className="w-4 h-4 text-[#15803D]" />
-              <span>Share on WhatsApp</span>
+              <span>{lang === 'hi' ? 'WhatsApp पर ऑर्डर भेजें' : 'Send Order on WhatsApp'}</span>
             </a>
+            )}
             <button
               type="button"
               onClick={handleCopy}
-              className="px-4 py-2.5 rounded-xl bg-white border border-[#E8ECF0] hover:bg-slate-50 text-[#111827] font-semibold text-[12px] inline-flex items-center gap-1.5"
+              className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-[#E8ECF0] hover:bg-slate-50 text-[#111827] font-semibold text-[12px] inline-flex items-center justify-center gap-1.5"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
