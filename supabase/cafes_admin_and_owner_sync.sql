@@ -64,6 +64,18 @@ ALTER TABLE public.cafes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NUL
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION DEFAULT 29.3942263;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION DEFAULT 79.2919727;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS owner_email TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS is_open BOOLEAN NOT NULL DEFAULT true;
+
+-- Ensure `public.profiles` and `public.orders` have `store_id` and required columns BEFORE any UPDATE or RLS policy
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'customer';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS store_id TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS delivery_partner_id UUID;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS store_id TEXT;
 
 -- ----------------------------------------------------------------------------
 -- 2. ENSURE `ChahaChillum Cafe` EXISTS IN BOTH `public.stores` AND `public.cafes`
