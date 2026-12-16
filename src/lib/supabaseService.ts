@@ -2,6 +2,8 @@ import { supabase } from './supabase';
 import {
   AppSettings,
   CategoryId,
+  CustomOrder,
+  CustomOrderStatus,
   CustomerProfile,
   CustomerRating,
   DeliveryPartner,
@@ -1745,5 +1747,222 @@ export async function deleteUserAddressInSupabase(
   if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
 
   const { error } = await supabase.from('user_addresses').delete().eq('id', addressId);
+  return { ok: !error, errorMessage: error?.message };
+}
+
+// ----------------------------------------------------------------------------
+// "KUCH BHI MANGWAO" CUSTOM ORDERS (`public.custom_orders`)
+// ----------------------------------------------------------------------------
+export interface DbCustomOrderRow {
+  id: string;
+  user_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  pickup_location: string;
+  item_description: string;
+  image_url?: string | null;
+  delivery_address: string;
+  estimated_fee?: number | null;
+  delivery_partner_id?: string | null;
+  status: string;
+  created_at: string;
+}
+
+const VALID_CUSTOM_STATUSES: CustomOrderStatus[] = [
+  'pending',
+  'confirmed',
+  'assigned',
+  'picked_up',
+  'delivered',
+  'cancelled',
+];
+
+export function mapDbCustomOrderRow(row: DbCustomOrderRow): CustomOrder {
+  const status = VALID_CUSTOM_STATUSES.includes(row.status as CustomOrderStatus)
+    ? (row.status as CustomOrderStatus)
+    : 'pending';
+  return {
+    id: row.id,
+    userId: row.user_id ?? null,
+    customerName: row.customer_name ?? null,
+    customerPhone: row.customer_phone ?? null,
+    pickupLocation: row.pickup_location,
+    itemDescription: row.item_description,
+    imageUrl: sanitizeSafeImageUrl(row.image_url) ?? null,
+    deliveryAddress: row.delivery_address,
+    estimatedFee: row.estimated_fee != null ? Number(row.estimated_fee) : null,
+    deliveryPartnerId: row.delivery_partner_id ?? null,
+    status,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Validates & uploads a customer's handwritten list / prescription photo (JPG/PNG/WEBP <= 2 MB)
+ * to Supabase Storage bucket `custom-orders` (falls back to `photo-orders` if needed).
+ */
+export async function uploadCustomOrderImage(
+  file: File
+): Promise<{ publicUrl: string | null; errorMessage?: string }> {
+  const check = validateMenuImageFile(file);
+  if (!check.valid) {
+    return { publicUrl: null, errorMessage: check.error };
+  }
+  if (!supabase) {
+    return { publicUrl: null, errorMessage: 'Supabase is not connected.' };
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const safeExt = ext === 'jpeg' ? 'jpg' : ext;
+  const storagePath = `lists/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+
+  let bucket = 'custom-orders';
+  let { error } = await supabase.storage.from(bucket).upload(storagePath, file, {
+    contentType: file.type,
+    cacheControl: '3600',
+    upsert: false,
+  });
+
+  if (error && error.message.toLowerCase().includes('bucket')) {
+    bucket = 'photo-orders';
+    const retry = await supabase.storage.from(bucket).upload(storagePath, file, {
+      contentType: file.type,
+      cacheControl: '3600',
+      upsert: false,
+    });
+    error = retry.error;
+  }
+
+  if (error) {
+    return { publicUrl: null, errorMessage: error.message };
+  }
+
+  const { data } = supabase.storage.from(bucket).getPublicUrl(storagePath);
+  return { publicUrl: sanitizeSafeImageUrl(data.publicUrl) ?? null };
+}
+
+export async function fetchCustomOrdersFromSupabase(): Promise<CustomOrder[]> {
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from('custom_orders')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (error || !data) {
+    if (error && !error.message.toLowerCase().includes('custom_orders')) {
+      console.warn('fetchCustomOrdersFromSupabase failed:', error.message);
+    }
+    return [];
+  }
+
+  return (data as DbCustomOrderRow[]).map(mapDbCustomOrderRow);
+}
+
+export async function createCustomOrderInSupabase(params: {
+  userId?: string | null;
+  customerName?: string;
+  customerPhone?: string;
+  pickupLocation: string;
+  itemDescription: string;
+  imageUrl?: string | null;
+  deliveryAddress: string;
+}): Promise<{ ok: boolean; data?: CustomOrder; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const cleanPickup = sanitizeText(params.pickupLocation, 140);
+  const cleanDesc = sanitizeText(params.itemDescription, 600);
+  const cleanAddress = sanitizeText(params.deliveryAddress, 220);
+  const cleanName = params.customerName ? sanitizeText(params.customerName, 80) : null;
+  const cleanPhone = params.customerPhone ? sanitizePhone(params.customerPhone) : '';
+
+  if (cleanPickup.length < 2) {
+    return { ok: false, errorMessage: 'Please enter a pickup shop or location.' };
+  }
+  if (cleanDesc.length < 3) {
+    return { ok: false, errorMessage: 'Please describe the items you need.' };
+  }
+  if (cleanAddress.length < 3) {
+    return { ok: false, errorMessage: 'Please enter your delivery address.' };
+  }
+
+  const basePayload = {
+    user_id: params.userId ?? null,
+    customer_name: cleanName || null,
+    customer_phone: cleanPhone.length === 10 ? cleanPhone : null,
+    pickup_location: cleanPickup,
+    item_description: cleanDesc,
+    image_url: sanitizeSafeImageUrl(params.imageUrl) ?? null,
+    delivery_address: cleanAddress,
+    status: 'pending' as const,
+  };
+
+  // For authenticated users, `.select('*')` returns the newly inserted row under RLS;
+  // for anon guests (who cannot SELECT), retry insert without `.select()` if SELECT policy blocks returning.
+  if (params.userId) {
+    const { data, error } = await supabase
+      .from('custom_orders')
+      .insert(basePayload)
+      .select('*')
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, errorMessage: error.message };
+    }
+    return {
+      ok: true,
+      data: data ? mapDbCustomOrderRow(data as DbCustomOrderRow) : undefined,
+    };
+  }
+
+  const { error } = await supabase.from('custom_orders').insert(basePayload);
+  if (error) {
+    return { ok: false, errorMessage: error.message };
+  }
+  return {
+    ok: true,
+    data: {
+      id: `req-${Date.now()}`,
+      userId: null,
+      customerName: cleanName,
+      customerPhone: cleanPhone.length === 10 ? cleanPhone : null,
+      pickupLocation: cleanPickup,
+      itemDescription: cleanDesc,
+      imageUrl: sanitizeSafeImageUrl(params.imageUrl) ?? null,
+      deliveryAddress: cleanAddress,
+      estimatedFee: null,
+      deliveryPartnerId: null,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    },
+  };
+}
+
+export async function updateCustomOrderInSupabase(
+  id: string,
+  patch: {
+    estimatedFee?: number | null;
+    deliveryPartnerId?: string | null;
+    status?: CustomOrderStatus;
+  }
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.estimatedFee !== undefined) {
+    payload.estimated_fee =
+      patch.estimatedFee === null ? null : Math.max(0, Math.round(patch.estimatedFee));
+  }
+  if (patch.deliveryPartnerId !== undefined) {
+    payload.delivery_partner_id = patch.deliveryPartnerId;
+  }
+  if (patch.status !== undefined) {
+    payload.status = patch.status;
+  }
+
+  const { error } = await supabase.from('custom_orders').update(payload).eq('id', id);
   return { ok: !error, errorMessage: error?.message };
 }

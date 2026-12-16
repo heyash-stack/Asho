@@ -7,10 +7,12 @@ import {
   ExternalLink,
   Loader2,
   MapPin,
+  PackagePlus,
   Star,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
+import { KuchBhiMangwaoModal } from '../components/KuchBhiMangwaoModal';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
 import { isChahaChillumCafe } from '../lib/supabaseService';
@@ -54,6 +56,7 @@ export const HomeScreen: React.FC = () => {
 
   const [selectedCat, setSelectedCat] = useState<string>('All');
   const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
 
   const cafeProducts = useMemo(() => {
     const scoped =
@@ -277,6 +280,40 @@ export const HomeScreen: React.FC = () => {
             </div>
           ))}
         </div>
+      </section>
+
+      {/* "Kuch Bhi Mangwao" Custom Delivery Card */}
+      <section>
+        <button
+          type="button"
+          onClick={() => setIsCustomOrderOpen(true)}
+          className="w-full text-left card-surface rounded-2xl p-3.5 border-[#EA580C]/30 bg-gradient-to-r from-[#FFF7ED] via-white to-white hover:border-[#EA580C] flex items-center justify-between gap-3 transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-[#EA580C] text-white flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(234,88,12,0.22)]">
+              <PackagePlus className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h2 className="font-heading text-[14px] font-extrabold text-[#111827] leading-tight">
+                  {lang === 'hi' ? 'कुछ भी मँगवाओ' : 'Kuch Bhi Mangwao'}
+                </h2>
+                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[#15803D] text-white leading-none">
+                  Live
+                </span>
+              </div>
+              <p className="text-[11px] text-[#6B7280] mt-0.5 line-clamp-1">
+                {lang === 'hi'
+                  ? 'दवाई, किराना या कोई भी सामान — लिस्ट लिखें या फोटो भेजें'
+                  : 'Medicines, groceries & market items — type list or upload photo'}
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 px-3 py-1.5 rounded-xl bg-[#111827] text-white text-[11px] font-semibold inline-flex items-center gap-0.5">
+            <span>{lang === 'hi' ? 'ऑर्डर' : 'Order'}</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
       </section>
 
       {/* Compact Approved Cafes Switcher Strip + Single Featured Cafe Card */}
@@ -522,6 +559,10 @@ export const HomeScreen: React.FC = () => {
           )}
         </div>
       </section>
+      <KuchBhiMangwaoModal
+        isOpen={isCustomOrderOpen}
+        onClose={() => setIsCustomOrderOpen(false)}
+      />
     </div>
   );
 };

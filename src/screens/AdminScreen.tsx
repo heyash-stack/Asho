@@ -13,6 +13,7 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  PackagePlus,
   Pencil,
   Phone,
   Plus,
@@ -32,7 +33,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
-import { OrderStatus, Product, Store } from '../types';
+import { CustomOrderStatus, OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
@@ -53,6 +54,15 @@ const ORDER_STATUSES: { id: OrderStatus; label: string; cls: string }[] = [
   { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
 ];
 
+const CUSTOM_ORDER_STATUSES: { id: CustomOrderStatus; label: string; cls: string }[] = [
+  { id: 'pending', label: 'Pending', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
+  { id: 'confirmed', label: 'Fee Confirmed', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'assigned', label: 'Rider Assigned', cls: 'bg-indigo-50 text-indigo-700' },
+  { id: 'picked_up', label: 'Picked Up', cls: 'bg-purple-50 text-purple-700' },
+  { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
+  { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
+];
+
 export const AdminScreen: React.FC = () => {
   const {
     locations,
@@ -64,6 +74,7 @@ export const AdminScreen: React.FC = () => {
     customers,
     userProfiles,
     partnerRegistrations,
+    customOrders,
     customerRatings,
     appSettings,
     latestIncomingOrder,
@@ -73,6 +84,8 @@ export const AdminScreen: React.FC = () => {
     assignOrderDeliveryPartner,
     assignOrderStore,
     updateOrderPaymentStatus,
+    updateCustomOrder,
+    refreshCustomOrdersFromSupabase,
     refreshOrdersFromSupabase,
     refreshAdminData,
     setActiveTrackerOrderId,
@@ -95,7 +108,10 @@ export const AdminScreen: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<'orders' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
+  const [tab, setTab] = useState<'orders' | 'custom' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
+  const [customFilter, setCustomFilter] = useState<CustomOrderStatus | 'all'>('all');
+  const [feeDrafts, setFeeDrafts] = useState<Record<string, string>>({});
+  const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [regFilter, setRegFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [villageFilter, setVillageFilter] = useState('all');
@@ -177,6 +193,11 @@ export const AdminScreen: React.FC = () => {
     () => orders.filter((o) => o.status === 'pending'),
     [orders]
   );
+
+  const filteredCustomOrders = useMemo(() => {
+    if (customFilter === 'all') return customOrders;
+    return customOrders.filter((c) => c.status === customFilter);
+  }, [customOrders, customFilter]);
 
   const pendingRegsCount = useMemo(
     () => partnerRegistrations.filter((r) => r.status === 'pending').length,
@@ -404,11 +425,12 @@ export const AdminScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 5 Clean Responsive Navigation Tabs */}
+        {/* 6 Clean Responsive Navigation Tabs */}
         <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'orders', label: 'Orders', icon: ClipboardList, count: orders.length },
+              { id: 'custom', label: 'Kuch Bhi', icon: PackagePlus, count: customOrders.length },
               { id: 'stores', label: 'Cafe & Menu', icon: Coffee, count: stores.length },
               { id: 'delivery', label: 'Delivery Boys', icon: Bike, count: deliveryPartners.length },
               {
@@ -704,6 +726,253 @@ export const AdminScreen: React.FC = () => {
                           <MessageCircle className="w-4 h-4" />
                           <span>Send WhatsApp Update</span>
                         </a>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB: KUCH BHI MANGWAO (CUSTOM ORDERS) ==================== */}
+        {tab === 'custom' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['all', 'pending', 'confirmed', 'assigned', 'picked_up', 'delivered', 'cancelled'] as const).map(
+                  (st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setCustomFilter(st)}
+                      className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border capitalize transition ${
+                        customFilter === st
+                          ? 'bg-[#111827] text-white border-[#111827]'
+                          : 'bg-white text-[#6B7280] border-[#E8ECF0]'
+                      }`}
+                    >
+                      {st.replace('_', ' ')}
+                    </button>
+                  )
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsRefreshing(true);
+                  await refreshCustomOrdersFromSupabase();
+                  setIsRefreshing(false);
+                }}
+                className="px-3 py-2 rounded-xl border border-[#E8ECF0] bg-white text-[12px] font-semibold text-[#111827] inline-flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+
+            {filteredCustomOrders.length === 0 ? (
+              <div className="card-surface rounded-2xl p-10 text-center text-[13px] text-[#6B7280]">
+                No &quot;Kuch Bhi Mangwao&quot; custom requests found.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredCustomOrders.map((req) => {
+                  const stMeta =
+                    CUSTOM_ORDER_STATUSES.find((s) => s.id === req.status) ??
+                    CUSTOM_ORDER_STATUSES[0];
+                  const feeVal =
+                    feeDrafts[req.id] !== undefined
+                      ? feeDrafts[req.id]
+                      : req.estimatedFee != null
+                      ? String(req.estimatedFee)
+                      : '';
+                  const createdLabel = new Date(req.createdAt).toLocaleString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+
+                  return (
+                    <div
+                      key={req.id}
+                      className="card-surface rounded-2xl p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-heading text-[13px] font-bold text-[#111827] font-mono">
+                                #{req.id.slice(0, 8)}
+                              </span>
+                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${stMeta.cls}`}>
+                                {stMeta.label}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#6B7280] mt-0.5">{createdLabel}</p>
+                          </div>
+                          <span className="font-heading text-[15px] font-bold text-[#15803D] tabular-nums shrink-0">
+                            {req.estimatedFee != null ? `₹${req.estimatedFee}` : 'Fee TBD'}
+                          </span>
+                        </div>
+
+                        <div className="bg-[#F5F7FA] rounded-xl p-3 space-y-2 text-[12px]">
+                          {(req.customerName || req.customerPhone) && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[#111827] truncate">
+                                {req.customerName || 'Customer'}
+                              </span>
+                              {req.customerPhone && (
+                                <a
+                                  href={`tel:${req.customerPhone}`}
+                                  className="px-2.5 py-1 rounded-lg bg-[#F0FDF4] border border-green-200 text-[#15803D] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <Phone className="w-3 h-3" />
+                                  {req.customerPhone}
+                                </a>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="space-y-1">
+                            <p className="text-[#6B7280]">
+                              <strong className="text-[#111827]">Pickup:</strong> {req.pickupLocation}
+                            </p>
+                            <p className="text-[#6B7280] flex items-start gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
+                              <span>
+                                <strong className="text-[#111827]">Deliver:</strong>{' '}
+                                {req.deliveryAddress}
+                              </span>
+                            </p>
+                          </div>
+
+                          <div className="pt-2 border-t border-[#E8ECF0]">
+                            <p className="text-[11px] font-semibold text-[#6B7280] uppercase">
+                              Requested Items
+                            </p>
+                            <p className="text-[#111827] mt-0.5 whitespace-pre-wrap leading-relaxed">
+                              {req.itemDescription}
+                            </p>
+                          </div>
+
+                          {req.imageUrl && (
+                            <div className="pt-2 border-t border-[#E8ECF0] space-y-1.5">
+                              <a
+                                href={req.imageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block rounded-xl overflow-hidden border border-[#E8ECF0] bg-white"
+                              >
+                                <img
+                                  src={req.imageUrl}
+                                  alt="Customer list"
+                                  className="w-full h-32 object-cover hover:opacity-95 transition"
+                                />
+                              </a>
+                              <a
+                                href={req.imageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-semibold text-[#EA580C] hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>Open List Photo</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Admin Controls: Set Fee, Assign Delivery Partner, Update Status */}
+                      <div className="space-y-2 pt-2 border-t border-[#E8ECF0]">
+                        <div className="flex items-center gap-1.5">
+                          <div className="relative flex-1">
+                            <span className="absolute left-2.5 top-2 text-[12px] font-semibold text-[#6B7280]">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={10000}
+                              value={feeVal}
+                              onChange={(e) =>
+                                setFeeDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder="Set delivery fee"
+                              aria-label="Estimated delivery fee"
+                              className="w-full rounded-xl border border-[#E8ECF0] bg-white pl-6 pr-2.5 py-2 text-[12px] font-semibold tabular-nums focus:outline-none focus:border-[#EA580C]"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingFeeId === req.id || feeVal.trim() === ''}
+                            onClick={async () => {
+                              const parsed = Number(feeVal);
+                              if (!Number.isFinite(parsed) || parsed < 0) {
+                                showToast('Enter a valid non-negative fee.');
+                                return;
+                              }
+                              setSavingFeeId(req.id);
+                              try {
+                                await updateCustomOrder(req.id, {
+                                  estimatedFee: Math.round(parsed),
+                                  ...(req.status === 'pending' ? { status: 'confirmed' } : {}),
+                                });
+                              } finally {
+                                setSavingFeeId(null);
+                              }
+                            }}
+                            className="px-3 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                          >
+                            {savingFeeId === req.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                            <span>Set Fee</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select
+                            value={req.deliveryPartnerId || ''}
+                            onChange={(e) => {
+                              const nextRiderId = e.target.value || null;
+                              void updateCustomOrder(req.id, {
+                                deliveryPartnerId: nextRiderId,
+                                ...(nextRiderId &&
+                                (req.status === 'pending' || req.status === 'confirmed')
+                                  ? { status: 'assigned' }
+                                  : {}),
+                              });
+                            }}
+                            aria-label="Assign delivery partner"
+                            className="rounded-xl border border-[#E8ECF0] bg-white px-2 py-2 text-[11px] font-medium text-[#111827]"
+                          >
+                            <option value="">Assign Rider</option>
+                            {deliveryPartners.map((dp) => (
+                              <option key={dp.id} value={dp.id}>
+                                {dp.name} (★{dp.avgRating.toFixed(1)})
+                              </option>
+                            ))}
+                          </select>
+
+                          <select
+                            value={req.status}
+                            onChange={(e) =>
+                              void updateCustomOrder(req.id, {
+                                status: e.target.value as CustomOrderStatus,
+                              })
+                            }
+                            aria-label="Update custom order status"
+                            className="rounded-xl border border-[#15803D] bg-[#F0FDF4]/50 px-2 py-2 text-[11px] font-semibold text-[#111827]"
+                          >
+                            {CUSTOM_ORDER_STATUSES.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     </div>
                   );

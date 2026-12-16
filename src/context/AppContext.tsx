@@ -6,6 +6,8 @@ import {
   AppTab,
   CartItem,
   Coordinates,
+  CustomOrder,
+  CustomOrderStatus,
   CustomerProfile,
   CustomerRating,
   DeliveryPartner,
@@ -37,18 +39,22 @@ import { supabase } from '../lib/supabase';
 import {
   adminUpdateUserControlsInSupabase,
   checkCustomerDefaulterInSupabase,
+  createCustomOrderInSupabase,
   createVerifiedOrderInSupabase,
+  DbCustomOrderRow,
   DbOrderRow,
   deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
   deleteUserAddressInSupabase,
   deliveryPartnerUpdateOrderInSupabase,
   fetchCafeMvpData,
+  fetchCustomOrdersFromSupabase,
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
   fetchUserAddressesFromSupabase,
   isChahaChillumCafe,
+  mapDbCustomOrderRow,
   mapDbOrderRow,
   normalizeOrderStatus,
   reviewPartnerRegistrationInSupabase,
@@ -61,6 +67,7 @@ import {
   toggleProductStockInSupabase,
   toggleStoreOpenInSupabase,
   updateAppSettingsInSupabase,
+  updateCustomOrderInSupabase,
   updateOrderInSupabase,
   upsertDeliveryPartnerInSupabase,
   upsertProductInSupabase,
@@ -267,6 +274,26 @@ interface AppContextValue {
   setDefaultUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
   deleteUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
 
+  // "Kuch Bhi Mangwao" Custom Orders (`public.custom_orders`)
+  customOrders: CustomOrder[];
+  submitCustomOrder: (params: {
+    customerName?: string;
+    customerPhone?: string;
+    pickupLocation: string;
+    itemDescription: string;
+    imageUrl?: string | null;
+    deliveryAddress: string;
+  }) => Promise<{ ok: boolean; data?: CustomOrder; errorMessage?: string }>;
+  updateCustomOrder: (
+    id: string,
+    patch: {
+      estimatedFee?: number | null;
+      deliveryPartnerId?: string | null;
+      status?: CustomOrderStatus;
+    }
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  refreshCustomOrdersFromSupabase: () => Promise<void>;
+
   // 2-Step Verification & Supabase Auth + DB RBAC
   authUser: User | null;
   isAuthLoading: boolean;
@@ -356,6 +383,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [userAddresses, setUserAddresses] = useState<UserAddress[]>([]);
   const [isLoadingAddresses, setIsLoadingAddresses] = useState<boolean>(false);
+  const [customOrders, setCustomOrders] = useState<CustomOrder[]>([]);
   const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -596,6 +624,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let cancelled = false;
     void hydrateFromSupabase(() => cancelled);
+    void fetchCustomOrdersFromSupabase().then((list) => {
+      if (!cancelled) setCustomOrders(list);
+    });
     return () => {
       cancelled = true;
     };
@@ -623,8 +654,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authUser?.id]);
 
   const refreshAdminData = useCallback(async () => {
-    await hydrateFromSupabase();
+    await Promise.all([
+      hydrateFromSupabase(),
+      fetchCustomOrdersFromSupabase().then((list) => setCustomOrders(list)),
+    ]);
   }, [hydrateFromSupabase]);
+
+  const refreshCustomOrdersFromSupabase = useCallback(async () => {
+    const list = await fetchCustomOrdersFromSupabase();
+    setCustomOrders(list);
+  }, []);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
     const remote = await fetchOrdersFromSupabase(storeLookup);
@@ -739,6 +778,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               );
             }
           }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'custom_orders' },
+        (payload) => {
+          const row = payload.new as DbCustomOrderRow;
+          if (!row?.id) return;
+          const mapped = mapDbCustomOrderRow(row);
+          setCustomOrders((prev) =>
+            prev.some((c) => c.id === mapped.id)
+              ? prev.map((c) => (c.id === mapped.id ? mapped : c))
+              : [mapped, ...prev]
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'custom_orders' },
+        (payload) => {
+          const row = payload.new as DbCustomOrderRow;
+          if (!row?.id) return;
+          const mapped = mapDbCustomOrderRow(row);
+          setCustomOrders((prev) =>
+            prev.some((c) => c.id === mapped.id)
+              ? prev.map((c) => (c.id === mapped.id ? mapped : c))
+              : [mapped, ...prev]
+          );
         }
       )
       .subscribe();
@@ -2005,6 +2072,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  // "Kuch Bhi Mangwao" Custom Orders (`public.custom_orders`)
+  const submitCustomOrder = async (params: {
+    customerName?: string;
+    customerPhone?: string;
+    pickupLocation: string;
+    itemDescription: string;
+    imageUrl?: string | null;
+    deliveryAddress: string;
+  }): Promise<{ ok: boolean; data?: CustomOrder; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+
+    const res = await createCustomOrderInSupabase({
+      userId: authUser?.id ?? null,
+      ...params,
+    });
+
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Could not submit custom request.');
+      return res;
+    }
+
+    if (res.data) {
+      setCustomOrders((prev) => [res.data!, ...prev.filter((c) => c.id !== res.data!.id)]);
+    }
+    showToast(
+      lang === 'hi'
+        ? 'आपकी "कुछ भी मँगवाओ" रिक्वेस्ट भेज दी गई है!'
+        : 'Custom delivery request submitted! Admin will confirm fee & rider shortly.'
+    );
+    return res;
+  };
+
+  const updateCustomOrder = async (
+    id: string,
+    patch: {
+      estimatedFee?: number | null;
+      deliveryPartnerId?: string | null;
+      status?: CustomOrderStatus;
+    }
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+
+    const res = await updateCustomOrderInSupabase(id, patch);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to update custom request.');
+      return res;
+    }
+
+    setCustomOrders((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              ...(patch.estimatedFee !== undefined ? { estimatedFee: patch.estimatedFee } : {}),
+              ...(patch.deliveryPartnerId !== undefined
+                ? { deliveryPartnerId: patch.deliveryPartnerId }
+                : {}),
+              ...(patch.status !== undefined ? { status: patch.status } : {}),
+            }
+          : c
+      )
+    );
+    showToast('Custom request updated.');
+    return { ok: true };
+  };
+
   // 2-Step Auth helpers
   const isPhoneVerified = (phone: string) => {
     const clean = phone.replace(/\D/g, '');
@@ -2048,6 +2189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomerRatings([]);
     setUserProfiles([]);
     setUserAddresses([]);
+    setCustomOrders([]);
     setPartnerRegistrations([]);
     setOrders([]);
     setSecurity((prev) => ({ ...prev, verifiedPhone: null, verifiedAt: null }));
@@ -2169,6 +2311,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveUserAddress,
         setDefaultUserAddress,
         deleteUserAddress,
+        customOrders,
+        submitCustomOrder,
+        updateCustomOrder,
+        refreshCustomOrdersFromSupabase,
         authUser,
         isAuthLoading,
         userProfile,
