@@ -7,6 +7,7 @@ interface NewOrderAlertModalProps {
   order: Order | null;
   isDefaulter?: boolean;
   soundEnabled: boolean;
+  manageAudio?: boolean;
   onToggleSound: () => void;
   onAccept: (orderId: string) => void;
   onViewOnly: () => void;
@@ -16,17 +17,18 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
   order,
   isDefaulter = false,
   soundEnabled,
+  manageAudio = true,
   onToggleSound,
   onAccept,
   onViewOnly,
 }) => {
   useEffect(() => {
-    if (!order || !soundEnabled) return;
+    if (!manageAudio || !order || !soundEnabled) return;
     const stopAlert = startRepeatingOrderAlert();
     return () => {
       stopAlert();
     };
-  }, [order, soundEnabled]);
+  }, [manageAudio, order, soundEnabled]);
 
   if (!order) return null;
 

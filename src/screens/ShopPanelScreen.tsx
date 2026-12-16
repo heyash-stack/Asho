@@ -26,6 +26,7 @@ import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
+import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import {
@@ -304,6 +305,12 @@ export const ShopPanelScreen: React.FC = () => {
     ? Boolean(getCustomerByPhone(popupOrder.customerPhone)?.isDefaulter)
     : false;
 
+  const pendingStoreOrders = orders.filter(
+    (o) =>
+      o.status === 'pending' &&
+      (!o.storeId || o.storeId === activeStore.id || stores.length <= 1)
+  );
+
   // ==================== RESPONSIVE SHOPKEEPER WORKSPACE ====================
   return (
     <div className="pb-12">
@@ -418,6 +425,21 @@ export const ShopPanelScreen: React.FC = () => {
           </Link>
         </div>
       </header>
+
+      {/* Persistent Realtime Alert Banner & Looping Audio until all pending orders leave `pending` */}
+      <PendingOrderAlertBanner
+        pendingOrders={pendingStoreOrders}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
+        onAcceptOrder={(orderId) => {
+          void updateOrderStatus(orderId, 'accepted');
+          dismissIncomingOrder();
+        }}
+        onViewPendingOrders={() => {
+          setTab('orders');
+          setStatusFilter('pending');
+        }}
+      />
 
       {/* ==================== ORDERS TAB ==================== */}
       {tab === 'orders' && (
@@ -900,6 +922,7 @@ export const ShopPanelScreen: React.FC = () => {
         order={popupOrder}
         isDefaulter={popupIsDefaulter}
         soundEnabled={soundEnabled}
+        manageAudio={false}
         onToggleSound={handleToggleSound}
         onAccept={(orderId) => {
           void updateOrderStatus(orderId, 'accepted');

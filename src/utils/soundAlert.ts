@@ -21,6 +21,19 @@ function getAudioContext(): AudioContext | null {
 }
 
 /**
+ * Unlocks / resumes the Web Audio API context on the first user gesture
+ * so future Realtime INSERT alerts can play immediately without browser autoplay blocks.
+ */
+export function unlockAudioAlert(): void {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {
+      // Ignore until next user gesture
+    });
+  }
+}
+
+/**
  * Plays a crisp 2-tone restaurant-style "ding-dong" notification chime.
  */
 export function playOrderBeepOnce(): void {

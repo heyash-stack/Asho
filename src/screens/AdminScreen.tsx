@@ -34,6 +34,7 @@ import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
 import { OrderStatus, Product, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
+import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
@@ -171,6 +172,11 @@ export const AdminScreen: React.FC = () => {
       return true;
     });
   }, [orders, villageFilter, statusFilter]);
+
+  const pendingAdminOrders = useMemo(
+    () => orders.filter((o) => o.status === 'pending'),
+    [orders]
+  );
 
   const pendingRegsCount = useMemo(
     () => partnerRegistrations.filter((r) => r.status === 'pending').length,
@@ -441,6 +447,25 @@ export const AdminScreen: React.FC = () => {
           })}
         </div>
       </header>
+
+      {/* Persistent Realtime Alert Banner & Looping Audio until all pending orders leave `pending` */}
+      <PendingOrderAlertBanner
+        pendingOrders={pendingAdminOrders}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => {
+          const next = !soundEnabled;
+          setSoundEnabled(next);
+          if (next) playOrderBeepOnce();
+        }}
+        onAcceptOrder={(orderId) => {
+          void updateOrderStatus(orderId, 'accepted');
+          dismissIncomingOrder();
+        }}
+        onViewPendingOrders={() => {
+          setTab('orders');
+          setStatusFilter('pending');
+        }}
+      />
 
       <div className="p-4 lg:p-6">
         {/* ==================== TAB 1: ORDERS ==================== */}
@@ -1630,6 +1655,7 @@ export const AdminScreen: React.FC = () => {
         order={latestIncomingOrder}
         isDefaulter={popupIsDefaulter}
         soundEnabled={soundEnabled}
+        manageAudio={false}
         onToggleSound={() => setSoundEnabled((s) => !s)}
         onAccept={(orderId) => {
           void updateOrderStatus(orderId, 'accepted');

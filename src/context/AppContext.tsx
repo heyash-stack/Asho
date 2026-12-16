@@ -632,12 +632,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOrders(remote);
   }, [storeLookup]);
 
-  // Supabase Realtime Subscription on `orders` (INSERT + UPDATE)
+  // Supabase Realtime Subscription on `orders` (INSERT + UPDATE), bound to current auth session
   useEffect(() => {
     if (!supabase) return;
 
     const channel = supabase
-      .channel('asho-cafe-orders-realtime')
+      .channel(`asho-cafe-orders-realtime-${authUser?.id ?? 'anon'}`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'orders' },
@@ -663,7 +663,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return [fullOrder, ...prev];
           });
 
-          setLatestIncomingOrder(fullOrder);
+          if (fullOrder.status === 'pending') {
+            setLatestIncomingOrder(fullOrder);
+          }
         }
       )
       .on(
@@ -717,6 +719,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             );
           });
 
+          // Clear incoming modal automatically if order status is no longer `pending`
+          if (nextStatus !== 'pending') {
+            setLatestIncomingOrder((prev) => (prev?.id === updated.id ? null : prev));
+          }
+
           // If an order just became visible to this role (e.g., Cafe accepted an order -> now visible to Delivery Boys)
           if (!existed) {
             const lookup: Record<string, Store> = {};
@@ -739,7 +746,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, []);
+  }, [authUser?.id]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
