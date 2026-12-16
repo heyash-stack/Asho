@@ -825,6 +825,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return;
     }
+    const targetProduct = products.find((p) => p.id === productId);
+    if (targetProduct && targetProduct.inStock === false) {
+      showToast(
+        lang === 'hi'
+          ? `${targetProduct.name.hi} अभी स्टॉक में नहीं है।`
+          : `${targetProduct.name.en} is currently Out of Stock.`
+      );
+      return;
+    }
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.productId === productId);
       if (idx >= 0) {
@@ -863,27 +872,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 
-    // Check live stock directly against Supabase `menu_items` (fallback to `products`), then hydrated catalog
+    // Check live stock (`is_available` & `in_stock`) directly against Supabase `menu_items` (fallback to `products`)
     let liveStockMap: Map<string, boolean> | null = null;
     if (supabase) {
       const ids = Array.from(new Set(order.items.map((it) => it.productId)));
       let { data, error } = await supabase
         .from('menu_items')
-        .select('id, in_stock')
+        .select('id, is_available, in_stock')
         .in('id', ids);
+      if (error && error.message.toLowerCase().includes('is_available')) {
+        const retry = await supabase
+          .from('menu_items')
+          .select('id, in_stock')
+          .in('id', ids);
+        data = retry.data as typeof data;
+        error = retry.error;
+      }
       if ((error || !data || data.length === 0) && ids.length > 0) {
         const legacy = await supabase
           .from('products')
           .select('id, in_stock')
           .in('id', ids);
         if (!legacy.error && legacy.data && legacy.data.length > 0) {
-          data = legacy.data;
+          data = legacy.data as typeof data;
           error = null;
         }
       }
       if (!error && data) {
         liveStockMap = new Map(
-          (data as { id: string; in_stock: boolean }[]).map((row) => [row.id, row.in_stock !== false])
+          (data as { id: string; is_available?: boolean | null; in_stock?: boolean | null }[]).map(
+            (row) => [row.id, row.is_available !== false && row.in_stock !== false]
+          )
         );
       }
     }
@@ -1847,7 +1866,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, inStock: nextInStock } : p))
     );
-    showToast(nextInStock ? 'Marked Available' : 'Marked Out of Stock');
+    if (!nextInStock) {
+      setCart((prev) => prev.filter((c) => c.productId !== productId));
+    }
+    showToast(nextInStock ? 'Marked In Stock' : 'Marked Out of Stock');
     return { ok: true };
   };
 

@@ -40,37 +40,65 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
   const qty = getItemQty(product.id);
   const isClosed = !activeCafeStore.isOpen;
+  const isUnavailable = product.inStock === false;
+  const isAddDisabled = isClosed || isUnavailable;
   const description =
     APPETIZING_HINTS[product.id]?.[lang] || `${product.unit[lang]} • Freshly prepared at cafe`;
 
   const hasValidImage = Boolean(product.imageUrl && !imgFailed);
 
   return (
-    <div className="flex items-start justify-between gap-3.5 py-4 px-4 bg-white">
+    <div
+      className={`flex items-start justify-between gap-3.5 py-4 px-4 transition ${
+        isUnavailable ? 'bg-[#F9FAFB]' : 'bg-white'
+      }`}
+    >
       {/* Left: Veg dot, Name, Price, Short 1-line Description */}
-      <div className="flex-1 min-w-0 pr-1">
-        <div className="flex items-center gap-2 mb-1">
+      <div className={`flex-1 min-w-0 pr-1 ${isUnavailable ? 'opacity-60' : ''}`}>
+        <div className="flex items-center gap-2 mb-1 flex-wrap">
           {/* Authentic Indian Pure Veg Symbol */}
           <span
             title="Pure Veg"
-            className="w-3.5 h-3.5 rounded-[3px] border border-[#15803D] flex items-center justify-center shrink-0"
+            className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 ${
+              isUnavailable ? 'border-slate-400' : 'border-[#15803D]'
+            }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#15803D]" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isUnavailable ? 'bg-slate-400' : 'bg-[#15803D]'
+              }`}
+            />
           </span>
 
-          {product.isBestseller && (
-            <span className="text-[11px] font-semibold text-[#EA580C]">
-              ★ {lang === 'hi' ? 'बेस्टसेलर' : 'Bestseller'}
+          {isUnavailable ? (
+            <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+              {lang === 'hi' ? 'स्टॉक में नहीं' : 'Out of Stock'}
             </span>
+          ) : (
+            product.isBestseller && (
+              <span className="text-[11px] font-semibold text-[#EA580C]">
+                ★ {lang === 'hi' ? 'बेस्टसेलर' : 'Bestseller'}
+              </span>
+            )
           )}
         </div>
 
-        <h3 className="font-heading text-[15px] font-bold text-[#111827] leading-snug">
+        <h3
+          className={`font-heading text-[15px] font-bold leading-snug ${
+            isUnavailable ? 'text-[#6B7280]' : 'text-[#111827]'
+          }`}
+        >
           {product.name[lang]}
         </h3>
 
         <div className="flex items-baseline gap-1.5 mt-1 tabular-nums">
-          <span className="text-[14px] font-semibold text-[#111827]">₹{product.price}</span>
+          <span
+            className={`text-[14px] font-semibold ${
+              isUnavailable ? 'text-[#6B7280]' : 'text-[#111827]'
+            }`}
+          >
+            ₹{product.price}
+          </span>
           {product.mrp > product.price && (
             <span className="text-[12px] text-[#6B7280] line-through">₹{product.mrp}</span>
           )}
@@ -83,7 +111,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
       {/* Right: 88x88 Square Food Thumbnail + Overlapping White + ADD / Stepper */}
       <div className="flex flex-col items-center shrink-0 w-[92px]">
-        <div className="w-[88px] h-[88px] rounded-xl overflow-hidden border border-[#E8ECF0] bg-[#FDF6EE] flex flex-col items-center justify-center relative">
+        <div
+          className={`w-[88px] h-[88px] rounded-xl overflow-hidden border border-[#E8ECF0] bg-[#FDF6EE] flex flex-col items-center justify-center relative ${
+            isUnavailable ? 'grayscale opacity-55' : ''
+          }`}
+        >
           {hasValidImage ? (
             <img
               src={product.imageUrl}
@@ -105,15 +137,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         </div>
 
         {/* Overlapping Swiggy/Zomato Style ADD / Stepper */}
-        <div className="-mt-3.5 z-10 w-[76px]">
-          {qty === 0 ? (
+        <div className="-mt-3.5 z-10 w-[82px]">
+          {isUnavailable || qty === 0 ? (
             <button
               type="button"
-              disabled={isClosed}
+              disabled={isAddDisabled}
               onClick={() => addToCart(product.id)}
-              className="w-full py-1.5 rounded-lg bg-white hover:bg-[#F0FDF4] disabled:bg-slate-50 disabled:text-slate-400 text-[#15803D] border border-[#E8ECF0] shadow-[0_2px_6px_rgba(0,0,0,0.08)] text-[12px] font-bold tracking-wide transition active:scale-95"
+              className={`w-full py-1.5 rounded-lg border shadow-[0_2px_6px_rgba(0,0,0,0.08)] text-[11px] font-bold tracking-wide transition ${
+                isAddDisabled
+                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed shadow-none'
+                  : 'bg-white hover:bg-[#F0FDF4] text-[#15803D] border-[#E8ECF0] active:scale-95 text-[12px]'
+              }`}
             >
-              {isClosed ? (lang === 'hi' ? 'बंद' : 'CLOSED') : lang === 'hi' ? '+ जोड़ें' : '+ ADD'}
+              {isUnavailable
+                ? lang === 'hi'
+                  ? 'स्टॉक नहीं'
+                  : 'Unavailable'
+                : isClosed
+                ? lang === 'hi'
+                  ? 'बंद'
+                  : 'CLOSED'
+                : lang === 'hi'
+                ? '+ जोड़ें'
+                : '+ ADD'}
             </button>
           ) : (
             <div className="w-full py-1 px-1.5 rounded-lg bg-[#15803D] text-white shadow-[0_2px_6px_rgba(21,128,61,0.28)] flex items-center justify-between">

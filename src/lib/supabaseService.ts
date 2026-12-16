@@ -131,7 +131,8 @@ interface DbProductRow {
   tag_en: string | null;
   tag_hi: string | null;
   is_bestseller: boolean;
-  in_stock: boolean;
+  is_available?: boolean | null;
+  in_stock?: boolean | null;
   search_keywords: string[] | null;
 }
 
@@ -397,7 +398,7 @@ function mapProductRow(row: DbProductRow): Product {
     bgTint: row.bg_tint || 'bg-[#FDF6EE]',
     ...(row.tag_en && row.tag_hi ? { tag: { en: row.tag_en, hi: row.tag_hi } } : {}),
     isBestseller: Boolean(row.is_bestseller),
-    inStock: row.in_stock !== false,
+    inStock: row.is_available !== false && row.in_stock !== false,
     searchKeywords: row.search_keywords ?? [],
   };
 }
@@ -1273,7 +1274,8 @@ export async function upsertProductInSupabase(
   product: Product
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
-  const row = {
+  const available = product.inStock !== false;
+  const baseRow = {
     id: product.id,
     store_id: product.storeId || DEFAULT_CAFE_STORE_ID,
     category: sanitizeText(product.category, 40),
@@ -1287,13 +1289,25 @@ export async function upsertProductInSupabase(
     image_url: sanitizeSafeImageUrl(product.imageUrl) ?? null,
     bg_tint: product.bgTint,
     is_bestseller: Boolean(product.isBestseller),
-    in_stock: product.inStock !== false,
+    in_stock: available,
     search_keywords: product.searchKeywords.map((k) => sanitizeText(k, 40)).filter(Boolean),
   };
+  const rowWithAvailability = { ...baseRow, is_available: available };
 
-  let { error } = await supabase.from('menu_items').upsert(row, { onConflict: 'id' });
+  let { error } = await supabase
+    .from('menu_items')
+    .upsert(rowWithAvailability, { onConflict: 'id' });
+  if (error && error.message.toLowerCase().includes('is_available')) {
+    const retry = await supabase.from('menu_items').upsert(baseRow, { onConflict: 'id' });
+    error = retry.error;
+  }
   if (error && error.message.toLowerCase().includes('menu_items')) {
-    const legacy = await supabase.from('products').upsert(row, { onConflict: 'id' });
+    let legacy = await supabase
+      .from('products')
+      .upsert(rowWithAvailability, { onConflict: 'id' });
+    if (legacy.error && legacy.error.message.toLowerCase().includes('is_available')) {
+      legacy = await supabase.from('products').upsert(baseRow, { onConflict: 'id' });
+    }
     error = legacy.error;
   }
   return { ok: !error, errorMessage: error?.message };
@@ -1301,18 +1315,33 @@ export async function upsertProductInSupabase(
 
 export async function toggleProductStockInSupabase(
   productId: string,
-  inStock: boolean
+  isAvailable: boolean
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
   let { error } = await supabase
     .from('menu_items')
-    .update({ in_stock: inStock })
+    .update({ is_available: isAvailable, in_stock: isAvailable })
     .eq('id', productId);
-  if (error && error.message.toLowerCase().includes('menu_items')) {
-    const legacy = await supabase
-      .from('products')
-      .update({ in_stock: inStock })
+
+  if (error && error.message.toLowerCase().includes('is_available')) {
+    const retry = await supabase
+      .from('menu_items')
+      .update({ in_stock: isAvailable })
       .eq('id', productId);
+    error = retry.error;
+  }
+
+  if (error && error.message.toLowerCase().includes('menu_items')) {
+    let legacy = await supabase
+      .from('products')
+      .update({ is_available: isAvailable, in_stock: isAvailable })
+      .eq('id', productId);
+    if (legacy.error && legacy.error.message.toLowerCase().includes('is_available')) {
+      legacy = await supabase
+        .from('products')
+        .update({ in_stock: isAvailable })
+        .eq('id', productId);
+    }
     error = legacy.error;
   }
   return { ok: !error, errorMessage: error?.message };

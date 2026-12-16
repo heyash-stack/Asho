@@ -56,14 +56,17 @@ export const HomeScreen: React.FC = () => {
   const [isDetectingGps, setIsDetectingGps] = useState(false);
 
   const cafeProducts = useMemo(() => {
-    const inStock = products.filter((p) => p.inStock !== false);
-    if (stores.length <= 1) return inStock;
-    return inStock.filter(
-      (p) =>
-        p.storeId === activeCafeStore.id ||
-        (activeCafeStore.cafeId && p.storeId === activeCafeStore.cafeId) ||
-        (isChahaChillumCafe(activeCafeStore) && p.storeId === DEFAULT_CAFE_STORE_ID)
-    );
+    const scoped =
+      stores.length <= 1
+        ? products
+        : products.filter(
+            (p) =>
+              p.storeId === activeCafeStore.id ||
+              (activeCafeStore.cafeId && p.storeId === activeCafeStore.cafeId) ||
+              (isChahaChillumCafe(activeCafeStore) && p.storeId === DEFAULT_CAFE_STORE_ID)
+          );
+    // Keep In Stock items first and show Out of Stock items greyed out below
+    return [...scoped].sort((a, b) => Number(b.inStock !== false) - Number(a.inStock !== false));
   }, [products, stores.length, activeCafeStore]);
 
   const menuTabs = useMemo(() => {

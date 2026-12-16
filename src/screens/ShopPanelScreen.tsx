@@ -102,6 +102,7 @@ export const ShopPanelScreen: React.FC = () => {
   const [isSavingItem, setIsSavingItem] = useState(false);
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
 
   const isAdmin =
     isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
@@ -791,15 +792,20 @@ export const ShopPanelScreen: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {storeProducts.map((item) => {
               const available = item.inStock !== false;
+              const isToggling = togglingItemId === item.id;
               return (
                 <div
                   key={item.id}
-                  className={`card-surface rounded-2xl p-3.5 flex items-center justify-between gap-3 ${
-                    available ? '' : 'opacity-70'
+                  className={`card-surface rounded-2xl p-3.5 flex items-center justify-between gap-3 transition ${
+                    available ? '' : 'bg-[#FAFBFD] opacity-75'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-[#FDF6EE] border border-[#E8ECF0] flex items-center justify-center text-xl shrink-0 overflow-hidden">
+                    <div
+                      className={`w-12 h-12 rounded-xl bg-[#FDF6EE] border border-[#E8ECF0] flex items-center justify-center text-xl shrink-0 overflow-hidden ${
+                        available ? '' : 'grayscale opacity-65'
+                      }`}
+                    >
                       {item.imageUrl ? (
                         <img src={item.imageUrl} alt={item.name.en} className="w-full h-full object-cover" />
                       ) : (
@@ -816,11 +822,11 @@ export const ShopPanelScreen: React.FC = () => {
                       <span
                         className={`inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                           available
-                            ? 'bg-[#F0FDF4] text-[#15803D]'
-                            : 'bg-[#FEF2F2] text-[#991B1B]'
+                            ? 'bg-[#F0FDF4] text-[#15803D] border border-green-200/70'
+                            : 'bg-[#FEF2F2] text-[#991B1B] border border-red-200/70'
                         }`}
                       >
-                        {available ? 'Available' : 'Out of Stock'}
+                        {available ? 'In Stock' : 'Out of Stock'}
                       </span>
                     </div>
                   </div>
@@ -830,14 +836,24 @@ export const ShopPanelScreen: React.FC = () => {
                       type="button"
                       role="switch"
                       aria-checked={available}
-                      onClick={() => void toggleProductStock(item.id)}
-                      className={`w-10 h-6 rounded-full transition relative ${
-                        available ? 'bg-[#15803D]' : 'bg-slate-200'
+                      aria-label={`Mark ${item.name.en} ${available ? 'Out of Stock' : 'In Stock'}`}
+                      title={available ? 'In Stock — click to mark Out of Stock' : 'Out of Stock — click to mark In Stock'}
+                      disabled={isToggling}
+                      onClick={async () => {
+                        setTogglingItemId(item.id);
+                        try {
+                          await toggleProductStock(item.id);
+                        } finally {
+                          setTogglingItemId(null);
+                        }
+                      }}
+                      className={`w-11 h-6 rounded-full transition relative disabled:opacity-60 ${
+                        available ? 'bg-[#15803D]' : 'bg-slate-300'
                       }`}
                     >
                       <span
                         className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                          available ? 'translate-x-5' : 'translate-x-1'
+                          available ? 'translate-x-6' : 'translate-x-1'
                         }`}
                       />
                     </button>
