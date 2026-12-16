@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Bike,
+  CalendarClock,
   Check,
   CheckCircle2,
   ClipboardCheck,
@@ -18,6 +19,7 @@ import { OrderStatus } from '../types';
 import { buildOrderWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import { buildUpiIntentUrl, DEFAULT_UPI_ID } from '../utils/upi';
 import { sanitizeRating, sanitizeText } from '../utils/sanitize';
+import { formatScheduledFor } from '../utils/schedule';
 
 const TRACKER_STEPS: {
   id: Exclude<OrderStatus, 'cancelled'>;
@@ -141,6 +143,12 @@ export const OrderTrackerModal: React.FC = () => {
 
         {/* Scrollable Content */}
         <div className="p-4 overflow-y-auto space-y-3.5">
+          {order.scheduledFor && (
+            <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-[12px] font-bold text-indigo-800 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 shrink-0 text-indigo-600" />
+              <span>Scheduled Delivery: {formatScheduledFor(order.scheduledFor)}</span>
+            </div>
+          )}
           {/* Order Confirmation Banner + Send Order on WhatsApp */}
           {!isCancelled && order.status !== 'delivered' && (
             <div className="card-surface rounded-2xl p-4 space-y-3 border-green-200">

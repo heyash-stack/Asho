@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Banknote,
   Bike,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
   ExternalLink,
@@ -26,6 +27,7 @@ import { Order } from '../types';
 import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
+import { formatScheduledFor } from '../utils/schedule';
 import {
   DeliveryPartnerTodaySummary,
   fetchDeliveryPartnerTodaySummary,
@@ -452,6 +454,12 @@ export const DeliveryPanelScreen: React.FC = () => {
                   className="card-surface rounded-2xl p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="space-y-3">
+                    {order.scheduledFor && (
+                      <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-[12px] font-bold text-indigo-800 flex items-center gap-2">
+                        <CalendarClock className="w-4 h-4 shrink-0 text-indigo-600" />
+                        <span>SCHEDULED DELIVERY: {formatScheduledFor(order.scheduledFor)}</span>
+                      </div>
+                    )}
                     {isDefaulter && (
                       <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] px-3 py-2 text-[12px] flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />

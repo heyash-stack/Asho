@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
-import { AlertTriangle, BellRing, CheckCircle2, MapPin, Phone, Volume2, VolumeX, X } from 'lucide-react';
+import { AlertTriangle, BellRing, CalendarClock, CheckCircle2, MapPin, Phone, Volume2, VolumeX, X } from 'lucide-react';
 import { Order } from '../types';
 import { startRepeatingOrderAlert } from '../utils/soundAlert';
+import { formatScheduledFor } from '../utils/schedule';
 
 interface NewOrderAlertModalProps {
   order: Order | null;
@@ -73,6 +74,12 @@ export const NewOrderAlertModal: React.FC<NewOrderAlertModalProps> = ({
 
         {/* Details */}
         <div className="p-4 space-y-3">
+          {order.scheduledFor && (
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-2 text-[12px] font-bold flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 shrink-0 text-indigo-600" />
+              <span>SCHEDULED: {formatScheduledFor(order.scheduledFor)}</span>
+            </div>
+          )}
           {isDefaulter && (
             <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] px-3 py-2 text-[12px] font-semibold flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626]" />

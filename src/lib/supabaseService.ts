@@ -258,6 +258,7 @@ export interface DbOrderRow {
   promo_code?: string | null;
   discount_amount?: number | null;
   wallet_used?: number | string | null;
+  scheduled_for?: string | null;
   total: number;
   eta_range: string;
   rider?: { id?: string; name?: string; phone?: string } | null;
@@ -542,6 +543,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     promoCode: row.promo_code ?? null,
     discountAmount: row.discount_amount != null ? Number(row.discount_amount) : 0,
     walletUsed: row.wallet_used != null ? Number(row.wallet_used) : 0,
+    scheduledFor: row.scheduled_for ?? null,
     total: row.total,
     etaRange: row.eta_range || '20–25 mins',
     rider:
@@ -1075,6 +1077,7 @@ export interface VerifiedOrderRpcResult {
     discountAmount?: number;
     walletUsed?: number;
     remainingWalletBalance?: number;
+    scheduledFor?: string | null;
     paymentProofUrl?: string;
     total: number;
     paymentStatus: PaymentStatus;
@@ -1085,7 +1088,7 @@ export interface VerifiedOrderRpcResult {
 
 /**
  * Calls server-side PostgreSQL RPC `create_verified_order` so prices, Haversine ₹10/km delivery fees,
- * promo discounts, wallet balance redemption, Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
+ * promo discounts, wallet balance redemption, scheduled delivery slot, Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
  */
 export async function createVerifiedOrderInSupabase(params: {
   locationId: string;
@@ -1098,6 +1101,7 @@ export async function createVerifiedOrderInSupabase(params: {
   paymentProofUrl?: string;
   promoCode?: string | null;
   useWallet?: boolean;
+  scheduledFor?: string | null;
   items: { productId: string; quantity: number }[];
   customerLat?: number | null;
   customerLng?: number | null;
@@ -1136,10 +1140,22 @@ export async function createVerifiedOrderInSupabase(params: {
     p_promo_code: cleanPromo || null,
   };
 
-  let { data, error } = await supabase.rpc('create_verified_order', {
+  const withWalletArgs = {
     ...withPromoArgs,
     p_use_wallet: Boolean(params.useWallet),
+  };
+
+  let { data, error } = await supabase.rpc('create_verified_order', {
+    ...withWalletArgs,
+    p_scheduled_for: params.scheduledFor ?? null,
   });
+
+  // Backward-compatible retry if `scheduled_orders.sql` hasn't been applied yet (13-arg RPC)
+  if (error && error.message.toLowerCase().includes('create_verified_order')) {
+    const retry13 = await supabase.rpc('create_verified_order', withWalletArgs);
+    data = retry13.data;
+    error = retry13.error;
+  }
 
   // Backward-compatible retry if `referrals_and_wallet.sql` hasn't been applied yet (12-arg RPC)
   if (error && error.message.toLowerCase().includes('create_verified_order')) {
@@ -1179,6 +1195,7 @@ export async function createVerifiedOrderInSupabase(params: {
     discount_amount?: number | null;
     wallet_used?: number | string | null;
     remaining_wallet_balance?: number | string | null;
+    scheduled_for?: string | null;
     payment_proof_url?: string | null;
     total: number;
     payment_status: PaymentStatus;
@@ -1202,6 +1219,7 @@ export async function createVerifiedOrderInSupabase(params: {
         parsed.remaining_wallet_balance != null
           ? Number(parsed.remaining_wallet_balance)
           : undefined,
+      scheduledFor: parsed.scheduled_for ?? params.scheduledFor ?? null,
       paymentProofUrl: sanitizeSafeImageUrl(parsed.payment_proof_url) ?? params.paymentProofUrl,
       total: parsed.total,
       paymentStatus: parsed.payment_status,

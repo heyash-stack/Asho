@@ -1,4 +1,5 @@
 import { Language, Order } from '../types';
+import { formatScheduledFor } from './schedule';
 
 export function formatWhatsAppOrderSummary(order: Order, lang: Language): string {
   const isHi = lang === 'hi';
@@ -47,7 +48,9 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
     `☕ *ASHO CAFE ORDER*`,
     `🆔 Order ID: *${order.id}*`,
     `🏪 *Cafe:* ${order.storeName[lang]}`,
-    `⏱️ ETA: *${order.etaRange}*`,
+    order.scheduledFor
+      ? `🗓️ *Scheduled For:* ${formatScheduledFor(order.scheduledFor)}`
+      : `⏱️ ETA: *${order.etaRange}*`,
     ``,
     `👤 *Customer:* ${order.customerName}`,
     `📱 *Phone:* ${order.customerPhone}`,

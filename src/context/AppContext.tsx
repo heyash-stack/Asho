@@ -110,6 +110,7 @@ interface CheckoutPayload {
   freeDeliveryApplied?: boolean;
   promoCode?: string | null;
   useWallet?: boolean;
+  scheduledFor?: string | null;
 }
 
 export interface DeliveryQuote {
@@ -1269,6 +1270,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paymentProofUrl: payload.paymentProofUrl,
         promoCode: payload.promoCode ?? null,
         useWallet: Boolean(payload.useWallet),
+        scheduledFor: payload.scheduledFor ?? null,
         items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
         customerLat: liveGps?.lat ?? null,
         customerLng: liveGps?.lng ?? null,
@@ -1314,6 +1316,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         promoCode: rpcRes.serverOrder.promoCode ?? null,
         discountAmount: rpcRes.serverOrder.discountAmount ?? 0,
         walletUsed: rpcRes.serverOrder.walletUsed ?? 0,
+        scheduledFor: rpcRes.serverOrder.scheduledFor ?? payload.scheduledFor ?? null,
         total: rpcRes.serverOrder.total,
         etaRange: village.etaRange,
         rider: null,

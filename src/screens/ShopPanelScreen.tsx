@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bike,
+  CalendarClock,
   Camera,
   CheckCircle2,
   ClipboardList,
@@ -29,6 +30,7 @@ import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
+import { formatScheduledFor } from '../utils/schedule';
 import {
   sanitizePrice,
   sanitizeText,
@@ -503,6 +505,12 @@ export const ShopPanelScreen: React.FC = () => {
                     }`}
                   >
                     <div className="space-y-3">
+                      {order.scheduledFor && (
+                        <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-[12px] font-bold text-indigo-800 flex items-center gap-2">
+                          <CalendarClock className="w-4 h-4 shrink-0 text-indigo-600" />
+                          <span>SCHEDULED: {formatScheduledFor(order.scheduledFor)}</span>
+                        </div>
+                      )}
                       {/* Order ID + Pills + Total */}
                       <div className="flex items-start justify-between gap-2">
                         <div>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Bike,
+  CalendarClock,
   Camera,
   CheckCircle2,
   ClipboardList,
@@ -40,6 +41,7 @@ import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
+import { formatScheduledFor } from '../utils/schedule';
 import {
   sanitizePhone,
   sanitizePrice,
@@ -585,6 +587,12 @@ export const AdminScreen: React.FC = () => {
                       className="card-surface rounded-2xl p-4 flex flex-col justify-between gap-3"
                     >
                       <div className="space-y-3">
+                        {order.scheduledFor && (
+                          <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-[12px] font-bold text-indigo-800 flex items-center gap-2">
+                            <CalendarClock className="w-4 h-4 shrink-0 text-indigo-600" />
+                            <span>SCHEDULED: {formatScheduledFor(order.scheduledFor)}</span>
+                          </div>
+                        )}
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">

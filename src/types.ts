@@ -272,6 +272,7 @@ export interface Order {
   promoCode?: string | null;
   discountAmount?: number;
   walletUsed?: number;
+  scheduledFor?: string | null;
   total: number;
   etaRange: string;
   rider?: {

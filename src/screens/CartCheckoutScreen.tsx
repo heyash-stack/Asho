@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
   Bookmark,
+  CalendarClock,
   Camera,
   Check,
   Clock,
@@ -43,6 +44,14 @@ import {
 } from '../utils/upi';
 import { findNearestVillage } from '../utils/distance';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import {
+  buildValidatedScheduleIso,
+  CAFE_OPERATING_HOURS_LABEL,
+  formatScheduledFor,
+  getAvailableTimeSlotsForDate,
+  getDefaultScheduleSelection,
+  getScheduleDateBounds,
+} from '../utils/schedule';
 import {
   isValidIndianPhone,
   sanitizePhone,
@@ -121,6 +130,11 @@ export const CartCheckoutScreen: React.FC = () => {
 
   // Asho Wallet Redemption State
   const [useWallet, setUseWallet] = useState(false);
+
+  // Delivery Timing: "Deliver Now" vs "Schedule for Later" (restricted to cafe operating hours)
+  const [deliveryTiming, setDeliveryTiming] = useState<'now' | 'later'>('now');
+  const [scheduleDate, setScheduleDate] = useState<string>(() => getDefaultScheduleSelection().date);
+  const [scheduleTime, setScheduleTime] = useState<string>(() => getDefaultScheduleSelection().time);
 
   const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
@@ -335,6 +349,32 @@ export const CartCheckoutScreen: React.FC = () => {
   const cleanLandmark = sanitizeText(landmark, 160);
   const cleanInstructions = sanitizeText(instructions, 200);
 
+  const scheduleDateBounds = useMemo(() => getScheduleDateBounds(), []);
+  const availableScheduleSlots = useMemo(
+    () => getAvailableTimeSlotsForDate(scheduleDate),
+    [scheduleDate]
+  );
+
+  // Keep selected time slot valid when date changes
+  useEffect(() => {
+    if (deliveryTiming !== 'later') return;
+    if (availableScheduleSlots.length === 0) return;
+    if (!availableScheduleSlots.some((s) => s.value === scheduleTime)) {
+      setScheduleTime(availableScheduleSlots[0].value);
+    }
+  }, [deliveryTiming, availableScheduleSlots, scheduleTime]);
+
+  const validatedSchedule = useMemo(() => {
+    if (deliveryTiming !== 'later') return { iso: null as string | null, error: undefined };
+    if (availableScheduleSlots.length === 0) {
+      return {
+        iso: null,
+        error: `Cafe operating hours (${CAFE_OPERATING_HOURS_LABEL}) have ended for today. Pick tomorrow's date.`,
+      };
+    }
+    return buildValidatedScheduleIso(scheduleDate, scheduleTime);
+  }, [deliveryTiming, availableScheduleSlots.length, scheduleDate, scheduleTime]);
+
   const missingDeliveryFields = useMemo(() => {
     const missing: string[] = [];
     if (cleanName.length < 2) missing.push(lang === 'hi' ? 'पूरा नाम' : 'Full Name');
@@ -342,8 +382,20 @@ export const CartCheckoutScreen: React.FC = () => {
     if (!checkoutVillageId) missing.push(lang === 'hi' ? 'गाँव / क्षेत्र' : 'Village / Area');
     if (cleanLandmark.length < 3) missing.push(lang === 'hi' ? 'पता / लैंडमार्क' : 'Address / Landmark');
     if (!customerGpsCoords) missing.push(lang === 'hi' ? 'लाइव लोकेशन (GPS)' : 'Share Live Location');
+    if (deliveryTiming === 'later' && !validatedSchedule.iso) {
+      missing.push(lang === 'hi' ? 'शेड्यूल समय' : 'Valid Schedule Time');
+    }
     return missing;
-  }, [cleanName, cleanPhone, checkoutVillageId, cleanLandmark, customerGpsCoords, lang]);
+  }, [
+    cleanName,
+    cleanPhone,
+    checkoutVillageId,
+    cleanLandmark,
+    customerGpsCoords,
+    deliveryTiming,
+    validatedSchedule.iso,
+    lang,
+  ]);
 
   const isDeliveryDetailsComplete = missingDeliveryFields.length === 0;
 
@@ -545,6 +597,7 @@ export const CartCheckoutScreen: React.FC = () => {
         freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
         promoCode: appliedPromo?.valid ? appliedPromo.code ?? null : null,
         useWallet: useWallet && walletDeduction > 0,
+        scheduledFor: deliveryTiming === 'later' ? validatedSchedule.iso : null,
       });
 
       if (dispatchViaWhatsApp) {
@@ -1301,6 +1354,128 @@ export const CartCheckoutScreen: React.FC = () => {
               <p className="text-[11px] text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
                 {addressActionError}
               </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Delivery Timing Card: Deliver Now vs Schedule for Later (Cafe Operating Hours) */}
+      <section className="card-surface rounded-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-1.5">
+              <CalendarClock className="w-4 h-4 text-[#EA580C]" />
+              <span>{lang === 'hi' ? 'डिलीवरी समय' : 'Delivery Timing'}</span>
+            </h2>
+            <p className="text-[11px] text-[#6B7280]">
+              {lang === 'hi'
+                ? `कैफ़े समय: ${CAFE_OPERATING_HOURS_LABEL}`
+                : `Cafe operating hours: ${CAFE_OPERATING_HOURS_LABEL}`}
+            </p>
+          </div>
+          {deliveryTiming === 'later' && validatedSchedule.iso && (
+            <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+              {formatScheduledFor(validatedSchedule.iso)}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setDeliveryTiming('now')}
+            className={`p-3 rounded-xl border text-left transition ${
+              deliveryTiming === 'now'
+                ? 'border-[#15803D] bg-[#F0FDF4]/60'
+                : 'border-[#E8ECF0] bg-white hover:border-slate-300'
+            }`}
+          >
+            <p className="text-[13px] font-bold text-[#111827]">
+              {lang === 'hi' ? 'अभी डिलीवर करें' : 'Deliver Now'}
+            </p>
+            <p className="text-[11px] text-[#6B7280] mt-0.5">
+              {selectedVillageObj ? selectedVillageObj.etaRange : '20–25 mins'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeliveryTiming('later');
+              const def = getDefaultScheduleSelection();
+              if (!scheduleDate) setScheduleDate(def.date);
+              if (!scheduleTime) setScheduleTime(def.time);
+            }}
+            className={`p-3 rounded-xl border text-left transition ${
+              deliveryTiming === 'later'
+                ? 'border-[#EA580C] bg-[#FFF7ED]/70'
+                : 'border-[#E8ECF0] bg-white hover:border-slate-300'
+            }`}
+          >
+            <p className="text-[13px] font-bold text-[#111827]">
+              {lang === 'hi' ? 'बाद के लिए शेड्यूल' : 'Schedule for Later'}
+            </p>
+            <p className="text-[11px] text-[#6B7280] mt-0.5">
+              {lang === 'hi' ? 'तारीख और समय चुनें' : 'Pick date & time slot'}
+            </p>
+          </button>
+        </div>
+
+        {deliveryTiming === 'later' && (
+          <div className="rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] p-3 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#6B7280] mb-1">
+                  {lang === 'hi' ? 'तारीख चुनें *' : 'Delivery Date *'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  min={scheduleDateBounds.minDate}
+                  max={scheduleDateBounds.maxDate}
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                  className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-medium text-[#111827] focus:outline-none focus:border-[#EA580C]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#6B7280] mb-1">
+                  {lang === 'hi' ? 'समय चुनें (8 AM – 9 PM) *' : 'Time Slot (8 AM – 9 PM) *'}
+                </label>
+                <select
+                  required
+                  value={scheduleTime}
+                  disabled={availableScheduleSlots.length === 0}
+                  onChange={(e) => setScheduleTime(e.target.value)}
+                  className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-semibold text-[#111827] disabled:bg-slate-100 focus:outline-none focus:border-[#EA580C]"
+                >
+                  {availableScheduleSlots.length === 0 ? (
+                    <option value="">No slots left today — pick tomorrow</option>
+                  ) : (
+                    availableScheduleSlots.map((slot) => (
+                      <option key={slot.value} value={slot.value}>
+                        {slot.label}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {validatedSchedule.error ? (
+              <p className="text-[11px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
+                {validatedSchedule.error}
+              </p>
+            ) : (
+              validatedSchedule.iso && (
+                <p className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                  <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Scheduled Delivery: <strong>{formatScheduledFor(validatedSchedule.iso)}</strong>
+                  </span>
+                </p>
+              )
             )}
           </div>
         )}
