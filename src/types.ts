@@ -78,29 +78,6 @@ export type OrderStatus =
   | 'delivered'
   | 'cancelled';
 
-export type CustomOrderStatus =
-  | 'pending'
-  | 'confirmed'
-  | 'assigned'
-  | 'picked_up'
-  | 'delivered'
-  | 'cancelled';
-
-export interface CustomOrder {
-  id: string;
-  userId?: string | null;
-  customerName?: string | null;
-  customerPhone?: string | null;
-  pickupLocation: string;
-  itemDescription: string;
-  imageUrl?: string | null;
-  deliveryAddress: string;
-  estimatedFee?: number | null;
-  deliveryPartnerId?: string | null;
-  status: CustomOrderStatus;
-  createdAt: string;
-}
-
 export type PaymentMode = 'cod' | 'upi';
 
 export type PaymentStatus = 'cod_pending' | 'pending' | 'upi_initiated' | 'paid';
@@ -108,26 +85,6 @@ export type PaymentStatus = 'cod_pending' | 'pending' | 'upi_initiated' | 'paid'
 export interface BilingualText {
   en: string;
   hi: string;
-}
-
-export interface Village {
-  id: string;
-  name: BilingualText;
-  areaTag: BilingualText;
-  pincode: string;
-  etaRange: string;
-  deliveryFee: number;
-  freeDeliveryAbove: number;
-  latitude?: number;
-  longitude?: number;
-  distanceKm?: number;
-  hubName: BilingualText;
-  mappedStores: Record<CategoryId, string>;
-  defaultRider: {
-    name: string;
-    phone: string;
-    vehicle: BilingualText;
-  };
 }
 
 export interface Store {
@@ -273,6 +230,7 @@ export interface Order {
   discountAmount?: number;
   walletUsed?: number;
   scheduledFor?: string | null;
+  deliveryOtp?: string | null;
   total: number;
   etaRange: string;
   rider?: {

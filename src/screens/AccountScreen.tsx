@@ -6,7 +6,9 @@ import {
   ChevronRight,
   Coffee,
   Copy,
+  Crosshair,
   Gift,
+  KeyRound,
   Loader2,
   LogOut,
   MapPin,
@@ -37,8 +39,9 @@ const STATUS_PILL: Record<OrderStatus, { label: { en: string; hi: string }; cls:
 export const AccountScreen: React.FC = () => {
   const {
     lang,
-    currentVillage,
-    setVillageModalOpen,
+    customerGpsCoords,
+    isDetectingLocation,
+    detectLiveLocation,
     orders,
     refreshOrdersFromSupabase,
     setActiveTrackerOrderId,
@@ -108,17 +111,29 @@ export const AccountScreen: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setVillageModalOpen(true)}
-          className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] hover:border-slate-300 flex items-center justify-between text-left transition"
+          disabled={isDetectingLocation}
+          onClick={() => void detectLiveLocation()}
+          className="w-full px-3 py-2.5 rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] hover:border-slate-300 flex items-center justify-between text-left transition disabled:opacity-60"
         >
           <span className="inline-flex items-center gap-2 text-[12px] font-medium text-[#111827]">
-            <MapPin className="w-4 h-4 text-[#EA580C]" />
+            {isDetectingLocation ? (
+              <Loader2 className="w-4 h-4 text-[#EA580C] animate-spin" />
+            ) : customerGpsCoords ? (
+              <MapPin className="w-4 h-4 text-[#15803D]" />
+            ) : (
+              <Crosshair className="w-4 h-4 text-[#EA580C]" />
+            )}
             <span>
-              {currentVillage.name[lang]} •{' '}
-              <span className="text-[#6B7280]">{currentVillage.etaRange}</span>
+              {customerGpsCoords
+                ? `Live GPS: ${customerGpsCoords.lat.toFixed(4)}, ${customerGpsCoords.lng.toFixed(4)}`
+                : lang === 'hi'
+                ? 'लाइव GPS लोकेशन डिटेक्ट करें'
+                : 'Detect Live GPS Location'}
             </span>
           </span>
-          <span className="text-[11px] font-semibold text-[#EA580C]">Change</span>
+          <span className="text-[11px] font-semibold text-[#EA580C]">
+            {isDetectingLocation ? 'Detecting...' : customerGpsCoords ? 'Refresh' : 'Detect'}
+          </span>
         </button>
       </section>
 
@@ -252,6 +267,10 @@ export const AccountScreen: React.FC = () => {
           <div className="space-y-3">
             {orders.map((order) => {
               const pill = STATUS_PILL[order.status] ?? STATUS_PILL.pending;
+              const isActiveOrder =
+                order.status === 'pending' ||
+                order.status === 'accepted' ||
+                order.status === 'picked_up';
               const needsRating = order.status === 'delivered' && order.deliveryBoyRating == null;
               const stars = starDrafts[order.id] ?? 5;
               const fb = feedbackDrafts[order.id] ?? '';
@@ -281,6 +300,28 @@ export const AccountScreen: React.FC = () => {
                     </div>
                     <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0 mt-1" />
                   </button>
+
+                  {/* 4-Digit Delivery OTP (shown ONLY while order is active) */}
+                  {isActiveOrder && order.deliveryOtp && (
+                    <div className="rounded-xl bg-[#FFF7ED] border border-orange-200 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#C2410C]">
+                          <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {lang === 'hi' ? 'डिलीवरी OTP' : 'Delivery OTP'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#9A3412] mt-0.5 leading-snug">
+                          {lang === 'hi'
+                            ? 'ऑर्डर मिलने के बाद ही यह OTP डिलीवरी पार्टनर को बताएं।'
+                            : 'Share with delivery partner only upon receiving your order.'}
+                        </p>
+                      </div>
+                      <div className="shrink-0 px-3 py-1.5 rounded-lg bg-white border border-orange-300 font-mono text-[18px] font-extrabold tracking-[0.2em] text-[#111827] tabular-nums shadow-xs">
+                        {order.deliveryOtp}
+                      </div>
+                    </div>
+                  )}
 
                   {needsRating && (
                     <div className="rounded-xl bg-[#FFF7ED] border border-orange-200 p-3 space-y-2">

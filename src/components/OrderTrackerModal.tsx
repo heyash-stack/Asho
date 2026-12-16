@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Home,
+  KeyRound,
   MessageCircle,
   Phone,
   Star,
@@ -149,6 +150,26 @@ export const OrderTrackerModal: React.FC = () => {
               <span>Scheduled Delivery: {formatScheduledFor(order.scheduledFor)}</span>
             </div>
           )}
+          {/* 4-Digit Delivery OTP Card (hidden once delivered or cancelled) */}
+          {!isCancelled && order.status !== 'delivered' && order.deliveryOtp && (
+            <div className="rounded-2xl bg-[#FFF7ED] border border-orange-200 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#C2410C]">
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === 'hi' ? 'डिलीवरी OTP' : 'Delivery OTP'}</span>
+                </div>
+                <p className="text-[11px] text-[#9A3412] mt-0.5 leading-snug">
+                  {lang === 'hi'
+                    ? 'ऑर्डर मिलने पर ही डिलीवरी पार्टनर के साथ साझा करें।'
+                    : 'Share with delivery partner only upon receiving your order.'}
+                </p>
+              </div>
+              <div className="shrink-0 px-3.5 py-1.5 rounded-xl bg-white border border-orange-300 font-mono text-[20px] font-extrabold tracking-[0.2em] text-[#111827] tabular-nums">
+                {order.deliveryOtp}
+              </div>
+            </div>
+          )}
+
           {/* Order Confirmation Banner + Send Order on WhatsApp */}
           {!isCancelled && order.status !== 'delivered' && (
             <div className="card-surface rounded-2xl p-4 space-y-3 border-green-200">

@@ -6,8 +6,6 @@ import {
   AppTab,
   CartItem,
   Coordinates,
-  CustomOrder,
-  CustomOrderStatus,
   CustomerProfile,
   CustomerRating,
   DeliveryPartner,
@@ -28,12 +26,7 @@ import {
   TwoStepPurpose,
   UserAddress,
   UserProfile,
-  Village,
 } from '../types';
-import {
-  DEFAULT_LOCATION_ID as FALLBACK_DEFAULT_LOCATION_ID,
-  LOCATIONS as FALLBACK_LOCATIONS,
-} from '../data/locations';
 import {
   DEFAULT_CAFE_STORE_ID,
   DEFAULT_CAFE_STORES,
@@ -42,10 +35,8 @@ import { supabase } from '../lib/supabase';
 import {
   adminUpdateUserControlsInSupabase,
   checkCustomerDefaulterInSupabase,
-  createCustomOrderInSupabase,
   createPromoCodeInSupabase,
   createVerifiedOrderInSupabase,
-  DbCustomOrderRow,
   DbOrderRow,
   deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
@@ -53,14 +44,12 @@ import {
   deleteUserAddressInSupabase,
   deliveryPartnerUpdateOrderInSupabase,
   fetchCafeMvpData,
-  fetchCustomOrdersFromSupabase,
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
   fetchPromoCodesFromSupabase,
   fetchUserAddressesFromSupabase,
   isChahaChillumCafe,
-  mapDbCustomOrderRow,
   mapDbOrderRow,
   normalizeOrderStatus,
   removeCafeInSupabase,
@@ -75,7 +64,6 @@ import {
   togglePromoCodeActiveInSupabase,
   toggleStoreOpenInSupabase,
   updateAppSettingsInSupabase,
-  updateCustomOrderInSupabase,
   updateOrderInSupabase,
   upsertDeliveryPartnerInSupabase,
   upsertProductInSupabase,
@@ -99,14 +87,13 @@ import {
 interface CheckoutPayload {
   customerName: string;
   customerPhone: string;
-  villageId: string;
   landmark: string;
   paymentMode: PaymentMode;
   paymentStatus?: PaymentStatus;
   upiRef?: string;
   paymentProofUrl?: string;
-  customerLat?: number | null;
-  customerLng?: number | null;
+  customerLat: number;
+  customerLng: number;
   distanceKm?: number | null;
   freeDeliveryApplied?: boolean;
   promoCode?: string | null;
@@ -116,7 +103,7 @@ interface CheckoutPayload {
 
 export interface DeliveryQuote {
   distanceKm: number;
-  distanceSource: 'gps' | 'village';
+  distanceSource: 'gps';
   deliveryFee: number;
   freeDeliveryApplied: boolean;
 }
@@ -127,7 +114,6 @@ interface AppContextValue {
   toggleLang: () => void;
 
   // Dynamic Supabase-backed Data
-  locations: Village[];
   stores: Store[];
   activeCafeStore: Store;
   selectedCafeStoreId: string;
@@ -139,29 +125,24 @@ interface AppContextValue {
   partnerRegistrations: PartnerRegistration[];
   customerRatings: CustomerRating[];
   appSettings: AppSettings;
-  defaultLocationId: string;
   isLoadingCatalog: boolean;
   catalogSource: 'supabase' | 'local';
-  getLocationById: (villageId: string) => Village;
   getCustomerByPhone: (phone: string) => CustomerProfile | undefined;
   checkCustomerDefaulter: (phone: string) => Promise<CustomerProfile | null>;
 
-  // Selected Village & Distance-Based Delivery Quote
-  selectedVillageId: string;
-  hasChosenVillage: boolean;
-  currentVillage: Village;
-  selectVillage: (villageId: string) => void;
+  // Live GPS Location & Distance-Based Delivery Quote (₹10/km)
   customerGpsCoords: Coordinates | null;
   setCustomerGpsCoords: (coords: Coordinates | null) => void;
+  gpsAccuracyMeters: number | null;
+  isDetectingLocation: boolean;
+  gpsError: string | null;
+  detectLiveLocation: () => Promise<{ ok: boolean; coords?: Coordinates; errorMessage?: string }>;
   isDeliveryLocationDetermined: boolean;
   deliveryDistanceKm: number | null;
   computeDeliveryQuote: (
-    villageId: string | null,
     gpsCoords?: Coordinates | null,
     userFreeDeliveryOverride?: boolean
   ) => DeliveryQuote | null;
-  isVillageModalOpen: boolean;
-  setVillageModalOpen: (open: boolean) => void;
 
   // Navigation & Search
   activeTab: AppTab;
@@ -211,7 +192,8 @@ interface AppContextValue {
     rating: number;
     reason: string;
     nextStatus: 'delivered' | 'cancelled';
-  }) => Promise<void>;
+    otp?: string | null;
+  }) => Promise<{ ok: boolean; errorMessage?: string }>;
   toggleCustomerDefaulter: (
     phone: string,
     name: string,
@@ -287,26 +269,6 @@ interface AppContextValue {
   setDefaultUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
   deleteUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
 
-  // "Kuch Bhi Mangwao" Custom Orders (`public.custom_orders`)
-  customOrders: CustomOrder[];
-  submitCustomOrder: (params: {
-    customerName?: string;
-    customerPhone?: string;
-    pickupLocation: string;
-    itemDescription: string;
-    imageUrl?: string | null;
-    deliveryAddress: string;
-  }) => Promise<{ ok: boolean; data?: CustomOrder; errorMessage?: string }>;
-  updateCustomOrder: (
-    id: string,
-    patch: {
-      estimatedFee?: number | null;
-      deliveryPartnerId?: string | null;
-      status?: CustomOrderStatus;
-    }
-  ) => Promise<{ ok: boolean; errorMessage?: string }>;
-  refreshCustomOrdersFromSupabase: () => Promise<void>;
-
   // Promo Codes (`public.promo_codes`)
   promoCodes: PromoCode[];
   createPromoCode: (params: {
@@ -353,7 +315,6 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 const STORAGE_KEYS = {
   lang: 'asho_lang_v1',
-  village: 'asho_village_v1',
   cart: 'asho_cafe_cart_v2',
   customerInfo: 'asho_customer_v1',
   security: 'asho_security_v1',
@@ -409,7 +370,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const routerLocation = useLocation();
   const navigate = useNavigate();
 
-  const [locations, setLocations] = useState<Village[]>(FALLBACK_LOCATIONS);
   // Strict live Supabase state — zero local dummy storage fallbacks for DB tables
   const [stores, setStores] = useState<Store[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -418,24 +378,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [userAddresses, setUserAddresses] = useState<UserAddress[]>([]);
   const [isLoadingAddresses, setIsLoadingAddresses] = useState<boolean>(false);
-  const [customOrders, setCustomOrders] = useState<CustomOrder[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [customerGpsCoords, setCustomerGpsCoords] = useState<Coordinates | null>(null);
-  const [defaultLocationId, setDefaultLocationId] = useState<string>(FALLBACK_DEFAULT_LOCATION_ID);
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
+  const [isDetectingLocation, setIsDetectingLocation] = useState<boolean>(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
   const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>(
     supabase ? 'supabase' : 'local'
   );
 
   const [lang, setLangState] = useState<Language>(() => safeRead<Language>(STORAGE_KEYS.lang, 'en'));
-  const [storedVillage, setStoredVillage] = useState<string | null>(() => {
-    const saved = safeRead<string | null>(STORAGE_KEYS.village, null);
-    return saved && FALLBACK_LOCATIONS.some((v) => v.id === saved) ? saved : null;
-  });
-  const [isVillageModalOpen, setVillageModalOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [cart, setCart] = useState<CartItem[]>(() => safeRead<CartItem[]>(STORAGE_KEYS.cart, []));
@@ -508,13 +464,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Persist ONLY lightweight UI state (language, selected village, cart, checkout draft)
+  // Persist ONLY lightweight UI state (language, cart, checkout draft)
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.lang, JSON.stringify(lang));
   }, [lang]);
-  useEffect(() => {
-    if (storedVillage) localStorage.setItem(STORAGE_KEYS.village, JSON.stringify(storedVillage));
-  }, [storedVillage]);
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
   }, [cart]);
@@ -609,11 +562,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (isCancelled?.() || !data) return;
       let usedSupabase = false;
 
-      if (data.locations && data.locations.length > 0) {
-        setLocations(data.locations);
-        if (data.defaultLocationId) setDefaultLocationId(data.defaultLocationId);
-        usedSupabase = true;
-      }
       if (data.stores !== null) {
         const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
         const nextStores = cafeOnly.length > 0 ? cafeOnly : data.stores;
@@ -660,9 +608,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let cancelled = false;
     void hydrateFromSupabase(() => cancelled);
-    void fetchCustomOrdersFromSupabase().then((list) => {
-      if (!cancelled) setCustomOrders(list);
-    });
     void fetchPromoCodesFromSupabase().then((list) => {
       if (!cancelled) setPromoCodes(list);
     });
@@ -695,15 +640,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshAdminData = useCallback(async () => {
     await Promise.all([
       hydrateFromSupabase(),
-      fetchCustomOrdersFromSupabase().then((list) => setCustomOrders(list)),
       fetchPromoCodesFromSupabase().then((list) => setPromoCodes(list)),
     ]);
   }, [hydrateFromSupabase]);
-
-  const refreshCustomOrdersFromSupabase = useCallback(async () => {
-    const list = await fetchCustomOrdersFromSupabase();
-    setCustomOrders(list);
-  }, []);
 
   const refreshPromoCodesFromSupabase = useCallback(async () => {
     const list = await fetchPromoCodesFromSupabase();
@@ -804,6 +743,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                       updated.delivery_boy_feedback !== undefined
                         ? updated.delivery_boy_feedback
                         : o.deliveryBoyFeedback,
+                    deliveryOtp:
+                      updated.delivery_otp !== undefined ? updated.delivery_otp : o.deliveryOtp,
                   }
                 : o
             );
@@ -829,34 +770,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               );
             }
           }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'custom_orders' },
-        (payload) => {
-          const row = payload.new as DbCustomOrderRow;
-          if (!row?.id) return;
-          const mapped = mapDbCustomOrderRow(row);
-          setCustomOrders((prev) =>
-            prev.some((c) => c.id === mapped.id)
-              ? prev.map((c) => (c.id === mapped.id ? mapped : c))
-              : [mapped, ...prev]
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'custom_orders' },
-        (payload) => {
-          const row = payload.new as DbCustomOrderRow;
-          if (!row?.id) return;
-          const mapped = mapDbCustomOrderRow(row);
-          setCustomOrders((prev) =>
-            prev.some((c) => c.id === mapped.id)
-              ? prev.map((c) => (c.id === mapped.id ? mapped : c))
-              : [mapped, ...prev]
-          );
         }
       )
       .subscribe();
@@ -885,32 +798,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [navigate]
   );
 
-  const getLocationById = useCallback(
-    (villageId: string): Village =>
-      locations.find((v) => v.id === villageId) ??
-      locations.find((v) => v.id === defaultLocationId) ??
-      locations[0] ??
-      FALLBACK_LOCATIONS[0],
-    [locations, defaultLocationId]
-  );
+  const detectLiveLocation = useCallback((): Promise<{
+    ok: boolean;
+    coords?: Coordinates;
+    errorMessage?: string;
+  }> => {
+    return new Promise((resolve) => {
+      if (typeof window !== 'undefined' && !window.isSecureContext) {
+        const msg =
+          lang === 'hi'
+            ? 'लाइव GPS लोकेशन के लिए HTTPS आवश्यक है।'
+            : 'Live GPS location requires HTTPS (or localhost).';
+        setGpsError(msg);
+        showToast(msg);
+        resolve({ ok: false, errorMessage: msg });
+        return;
+      }
 
-  const selectedVillageId = storedVillage ?? defaultLocationId;
-  const hasChosenVillage = storedVillage !== null;
-  const currentVillage = useMemo(
-    () => getLocationById(selectedVillageId),
-    [getLocationById, selectedVillageId]
-  );
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        const msg =
+          lang === 'hi'
+            ? 'इस ब्राउज़र में GPS समर्थित नहीं है।'
+            : 'Geolocation is not supported on this browser/device.';
+        setGpsError(msg);
+        showToast(msg);
+        resolve({ ok: false, errorMessage: msg });
+        return;
+      }
 
-  const selectVillage = (villageId: string) => {
-    setStoredVillage(villageId);
-    setVillageModalOpen(false);
-    const v = getLocationById(villageId);
-    showToast(
-      lang === 'hi'
-        ? `${v.name.hi} चुना गया (${v.etaRange})`
-        : `Delivering to ${v.name.en} (${v.etaRange})`
-    );
-  };
+      setIsDetectingLocation(true);
+      setGpsError(null);
+
+      const handleSuccess = (pos: GeolocationPosition) => {
+        const coords: Coordinates = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        setCustomerGpsCoords(coords);
+        setGpsAccuracyMeters(
+          Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null
+        );
+        setGpsError(null);
+        setIsDetectingLocation(false);
+        showToast(
+          lang === 'hi'
+            ? 'लाइव GPS लोकेशन मिल गई!'
+            : 'Live GPS location detected!'
+        );
+        resolve({ ok: true, coords });
+      };
+
+      const handleFinalError = (err: GeolocationPositionError) => {
+        let msg =
+          lang === 'hi'
+            ? 'लाइव लोकेशन नहीं मिल सकी। कृपया फोन का GPS चालू करके फिर प्रयास करें।'
+            : 'Unable to detect GPS right now. Turn ON device Location and tap Retry.';
+        if (err.code === 1) {
+          msg = err.message?.toLowerCase().includes('permissions policy')
+            ? 'Location access was blocked by site permissions policy. Please refresh.'
+            : lang === 'hi'
+            ? 'लोकेशन की अनुमति अस्वीकृत हुई। कृपया ब्राउज़र/फोन सेटिंग्स से Location अनुमति दें।'
+            : 'Location permission denied. Please allow Location access in your browser/phone settings and retry.';
+        } else if (err.code === 2) {
+          msg =
+            lang === 'hi'
+              ? 'GPS सिग्नल उपलब्ध नहीं है। फोन में Location / GPS चालू करके फिर प्रयास करें।'
+              : 'GPS signal unavailable. Turn ON device Location / GPS (or Wi-Fi) and tap Retry.';
+        } else if (err.code === 3) {
+          msg =
+            lang === 'hi'
+              ? 'GPS टाइमआउट हो गया। खिड़की के पास जाएं या Wi-Fi/GPS चालू करके फिर प्रयास करें।'
+              : 'GPS timed out indoors. Move near a window or turn on Wi-Fi/Location and tap Retry.';
+        }
+        setGpsError(msg);
+        setIsDetectingLocation(false);
+        showToast(msg);
+        resolve({ ok: false, errorMessage: msg });
+      };
+
+      navigator.geolocation.getCurrentPosition(
+        handleSuccess,
+        (firstErr) => {
+          if (firstErr.code === 1) {
+            handleFinalError(firstErr);
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(handleSuccess, handleFinalError, {
+            enableHighAccuracy: false,
+            timeout: 15000,
+            maximumAge: 300000,
+          });
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+      );
+    });
+  }, [lang, showToast]);
 
   const getCustomerByPhone = useCallback(
     (phone: string) => {
@@ -1118,7 +1100,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { cartCount: count, cartSubtotal: subtotal };
   }, [cart, products]);
 
-  const isDeliveryLocationDetermined = hasChosenVillage || customerGpsCoords !== null;
+  const isDeliveryLocationDetermined = customerGpsCoords !== null;
 
   const activeCafeCoords = useMemo<Coordinates>(() => {
     const hasCustomCafeCoords =
@@ -1153,15 +1135,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const computeDeliveryQuote = useCallback(
     (
-      villageId: string | null,
       gpsCoords?: Coordinates | null,
       userFreeDeliveryOverride?: boolean
     ): DeliveryQuote | null => {
-      const targetVillage = villageId ? locations.find((v) => v.id === villageId) ?? null : null;
+      const targetCoords = gpsCoords ?? customerGpsCoords;
       const resolved = resolveDeliveryDistanceKm({
         cafeCoords: activeCafeCoords,
-        village: targetVillage,
-        customerGps: gpsCoords ?? null,
+        customerGps: targetCoords ?? null,
       });
       if (!resolved) return null;
 
@@ -1185,7 +1165,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     },
     [
-      locations,
+      customerGpsCoords,
       activeCafeCoords,
       appSettings,
       userProfile?.freeDeliveryEnabled,
@@ -1194,13 +1174,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeDeliveryQuote = useMemo(() => {
     if (!isDeliveryLocationDetermined || cartSubtotal === 0) return null;
-    return computeDeliveryQuote(hasChosenVillage ? selectedVillageId : null, customerGpsCoords);
+    return computeDeliveryQuote(customerGpsCoords);
   }, [
     isDeliveryLocationDetermined,
     cartSubtotal,
     computeDeliveryQuote,
-    hasChosenVillage,
-    selectedVillageId,
     customerGpsCoords,
   ]);
 
@@ -1222,9 +1200,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const safePhone = sanitizePhone(payload.customerPhone);
       const safeLandmark = sanitizeText(payload.landmark, 160);
       const safeUpiRef = payload.upiRef ? sanitizeUpiRef(payload.upiRef) : undefined;
-
-      const village = getLocationById(payload.villageId);
-      if (payload.villageId !== selectedVillageId) setStoredVillage(payload.villageId);
 
       setSavedCustomer({
         name: safeName,
@@ -1257,12 +1232,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const cafeStore = storeLookup[items[0].storeId] ?? activeCafeStore;
       const liveGps =
-        payload.customerLat != null && payload.customerLng != null
+        Number.isFinite(payload.customerLat) && Number.isFinite(payload.customerLng)
           ? { lat: payload.customerLat, lng: payload.customerLng }
           : customerGpsCoords;
 
+      if (!liveGps) {
+        const msg =
+          lang === 'hi'
+            ? 'ऑर्डर करने से पहले कृपया अपनी लाइव GPS लोकेशन डिटेक्ट करें।'
+            : 'Please detect your Live GPS location before placing an order.';
+        showToast(msg);
+        throw new Error(msg);
+      }
+
       const rpcRes = await createVerifiedOrderInSupabase({
-        locationId: village.id,
+        locationId: 'live_gps',
         storeId: cafeStore.id,
         customerName: safeName,
         customerPhone: safePhone,
@@ -1274,8 +1258,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         useWallet: Boolean(payload.useWallet),
         scheduledFor: payload.scheduledFor ?? null,
         items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
-        customerLat: liveGps?.lat ?? null,
-        customerLng: liveGps?.lng ?? null,
+        customerLat: liveGps.lat,
+        customerLng: liveGps.lng,
       });
 
       if (!rpcRes.savedToSupabase || !rpcRes.serverOrder) {
@@ -1297,8 +1281,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         storeName: cafeStore.name,
         storePhone: cafeStore.phone,
         deliveryPartnerId: null,
-        villageId: village.id,
-        villageName: village.name,
+        villageId: 'live_gps',
+        villageName: { en: 'Live GPS Location', hi: 'लाइव GPS लोकेशन' },
         customerName: safeName,
         customerPhone: safePhone,
         landmark: safeLandmark,
@@ -1312,15 +1296,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         subtotal: rpcRes.serverOrder.subtotal,
         deliveryFee: rpcRes.serverOrder.deliveryFee,
         distanceKm: rpcRes.serverOrder.distanceKm ?? payload.distanceKm ?? null,
-        customerLat: rpcRes.serverOrder.customerLat ?? liveGps?.lat ?? null,
-        customerLng: rpcRes.serverOrder.customerLng ?? liveGps?.lng ?? null,
+        customerLat: rpcRes.serverOrder.customerLat ?? liveGps.lat,
+        customerLng: rpcRes.serverOrder.customerLng ?? liveGps.lng,
         freeDeliveryApplied: Boolean(rpcRes.serverOrder.freeDeliveryApplied),
         promoCode: rpcRes.serverOrder.promoCode ?? null,
         discountAmount: rpcRes.serverOrder.discountAmount ?? 0,
         walletUsed: rpcRes.serverOrder.walletUsed ?? 0,
         scheduledFor: rpcRes.serverOrder.scheduledFor ?? payload.scheduledFor ?? null,
+        deliveryOtp: rpcRes.serverOrder.deliveryOtp ?? null,
         total: rpcRes.serverOrder.total,
-        etaRange: village.etaRange,
+        etaRange: cafeStore.etaMins || '20-25 mins',
         rider: null,
         deliveryBoyRating: null,
         deliveryBoyFeedback: null,
@@ -1551,19 +1536,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rating: number;
     reason: string;
     nextStatus: 'delivered' | 'cancelled';
-  }) => {
+    otp?: string | null;
+  }): Promise<{ ok: boolean; errorMessage?: string }> => {
     if (!supabase) {
-      showToast('Supabase is not connected.');
-      return;
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
     }
     const order = orders.find((o) => o.id === params.orderId);
-    if (!order) return;
+    if (!order) return { ok: false, errorMessage: 'Order not found.' };
 
     const safeRating = sanitizeRating(params.rating);
     const safeReason = sanitizeText(params.reason, 200);
     if (!safeReason) {
-      showToast('Please provide a reason for the customer rating.');
-      return;
+      const msg = 'Please provide a reason for the customer rating.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+
+    const cleanOtp = params.otp ? params.otp.replace(/\D/g, '').slice(0, 4) : null;
+    if (params.nextStatus === 'delivered' && (!cleanOtp || cleanOtp.length !== 4)) {
+      const msg = 'Please enter the 4-digit Delivery OTP from the customer.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
     }
 
     const cleanPhone = sanitizePhone(order.customerPhone);
@@ -1578,11 +1573,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       rating: safeRating,
       reason: safeReason,
       nextStatus: params.nextStatus,
+      otp: cleanOtp,
     });
 
     if (!res.ok) {
-      showToast(res.errorMessage || 'Could not save customer rating.');
-      return;
+      const errMsg = res.errorMessage || 'Could not save customer rating.';
+      showToast(errMsg);
+      return { ok: false, errorMessage: errMsg };
     }
 
     const serverAvg = res.avgRating;
@@ -1646,6 +1643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? `Order ${params.nextStatus}. Customer flagged as DEFAULTER (COD blocked).`
         : `Order marked ${params.nextStatus} & customer rated ${safeRating}★`
     );
+    return { ok: true };
   };
 
   const toggleCustomerDefaulter = async (
@@ -2177,80 +2175,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  // "Kuch Bhi Mangwao" Custom Orders (`public.custom_orders`)
-  const submitCustomOrder = async (params: {
-    customerName?: string;
-    customerPhone?: string;
-    pickupLocation: string;
-    itemDescription: string;
-    imageUrl?: string | null;
-    deliveryAddress: string;
-  }): Promise<{ ok: boolean; data?: CustomOrder; errorMessage?: string }> => {
-    if (!supabase) {
-      const msg = 'Supabase is not connected.';
-      showToast(msg);
-      return { ok: false, errorMessage: msg };
-    }
-
-    const res = await createCustomOrderInSupabase({
-      userId: authUser?.id ?? null,
-      ...params,
-    });
-
-    if (!res.ok) {
-      showToast(res.errorMessage || 'Could not submit custom request.');
-      return res;
-    }
-
-    if (res.data) {
-      setCustomOrders((prev) => [res.data!, ...prev.filter((c) => c.id !== res.data!.id)]);
-    }
-    showToast(
-      lang === 'hi'
-        ? 'आपकी "कुछ भी मँगवाओ" रिक्वेस्ट भेज दी गई है!'
-        : 'Custom delivery request submitted! Admin will confirm fee & rider shortly.'
-    );
-    return res;
-  };
-
-  const updateCustomOrder = async (
-    id: string,
-    patch: {
-      estimatedFee?: number | null;
-      deliveryPartnerId?: string | null;
-      status?: CustomOrderStatus;
-    }
-  ): Promise<{ ok: boolean; errorMessage?: string }> => {
-    if (!supabase) {
-      const msg = 'Supabase is not connected.';
-      showToast(msg);
-      return { ok: false, errorMessage: msg };
-    }
-
-    const res = await updateCustomOrderInSupabase(id, patch);
-    if (!res.ok) {
-      showToast(res.errorMessage || 'Failed to update custom request.');
-      return res;
-    }
-
-    setCustomOrders((prev) =>
-      prev.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              ...(patch.estimatedFee !== undefined ? { estimatedFee: patch.estimatedFee } : {}),
-              ...(patch.deliveryPartnerId !== undefined
-                ? { deliveryPartnerId: patch.deliveryPartnerId }
-                : {}),
-              ...(patch.status !== undefined ? { status: patch.status } : {}),
-            }
-          : c
-      )
-    );
-    showToast('Custom request updated.');
-    return { ok: true };
-  };
-
   // Promo Codes (`public.promo_codes`)
   const createPromoCode = async (params: {
     code: string;
@@ -2360,7 +2284,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomerRatings([]);
     setUserProfiles([]);
     setUserAddresses([]);
-    setCustomOrders([]);
     setPartnerRegistrations([]);
     setOrders([]);
     setSecurity((prev) => ({ ...prev, verifiedPhone: null, verifiedAt: null }));
@@ -2400,7 +2323,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lang,
         setLang: (next) => setLangState(next),
         toggleLang: () => setLangState((prev) => (prev === 'en' ? 'hi' : 'en')),
-        locations,
         stores,
         activeCafeStore,
         selectedCafeStoreId,
@@ -2412,23 +2334,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         partnerRegistrations,
         customerRatings,
         appSettings,
-        defaultLocationId,
         isLoadingCatalog,
         catalogSource,
-        getLocationById,
         getCustomerByPhone,
         checkCustomerDefaulter,
-        selectedVillageId,
-        hasChosenVillage,
-        currentVillage,
-        selectVillage,
         customerGpsCoords,
         setCustomerGpsCoords,
+        gpsAccuracyMeters,
+        isDetectingLocation,
+        gpsError,
+        detectLiveLocation,
         isDeliveryLocationDetermined,
         deliveryDistanceKm,
         computeDeliveryQuote,
-        isVillageModalOpen,
-        setVillageModalOpen,
         activeTab,
         setActiveTab,
         searchQuery,
@@ -2483,10 +2401,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveUserAddress,
         setDefaultUserAddress,
         deleteUserAddress,
-        customOrders,
-        submitCustomOrder,
-        updateCustomOrder,
-        refreshCustomOrdersFromSupabase,
         promoCodes,
         createPromoCode,
         togglePromoCode,

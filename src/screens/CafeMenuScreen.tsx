@@ -14,7 +14,6 @@ export const CafeMenuScreen: React.FC = () => {
     selectCafeStore,
     activeCafeCoords,
     products,
-    currentVillage,
     searchQuery,
     setSearchQuery,
   } = useApp();
@@ -160,7 +159,7 @@ export const CafeMenuScreen: React.FC = () => {
             </span>
             <span className="font-medium text-[#111827] inline-flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-[#6B7280]" />
-              {currentVillage.etaRange}
+              {activeCafeStore.etaMins || '20 mins'}
             </span>
             <a
               href={buildGoogleMapsUrl(activeCafeCoords.lat, activeCafeCoords.lng)}

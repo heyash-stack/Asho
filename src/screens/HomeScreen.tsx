@@ -1,22 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   ChevronRight,
   Clock,
   Crosshair,
   ExternalLink,
   Loader2,
   MapPin,
-  PackagePlus,
   Star,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ProductCard } from '../components/ProductCard';
-import { KuchBhiMangwaoModal } from '../components/KuchBhiMangwaoModal';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
 import { isChahaChillumCafe } from '../lib/supabaseService';
-import { findNearestVillage } from '../utils/distance';
 import { Store } from '../types';
 
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
@@ -36,27 +34,27 @@ const LOCKED_CATEGORIES = [
 export const HomeScreen: React.FC = () => {
   const {
     lang,
-    locations,
     stores,
     activeCafeStore,
     selectCafeStore,
     activeCafeCoords,
     products,
     isLoadingCatalog,
-    selectedVillageId,
-    hasChosenVillage,
-    currentVillage,
-    selectVillage,
     customerGpsCoords,
-    setCustomerGpsCoords,
+    gpsAccuracyMeters,
+    isDetectingLocation,
+    gpsError,
+    detectLiveLocation,
+    computeDeliveryQuote,
     orders,
     setActiveTrackerOrderId,
-    showToast,
   } = useApp();
 
   const [selectedCat, setSelectedCat] = useState<string>('All');
-  const [isDetectingGps, setIsDetectingGps] = useState(false);
-  const [isCustomOrderOpen, setIsCustomOrderOpen] = useState(false);
+  const liveQuote = useMemo(
+    () => (customerGpsCoords ? computeDeliveryQuote(customerGpsCoords) : null),
+    [customerGpsCoords, computeDeliveryQuote]
+  );
 
   const cafeProducts = useMemo(() => {
     const scoped =
@@ -110,110 +108,73 @@ export const HomeScreen: React.FC = () => {
     );
   };
 
-  const handleAutoDetectGps = () => {
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      showToast('Auto-Detect GPS requires HTTPS. Select your village from the dropdown.');
-      return;
-    }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      showToast('GPS not supported on this browser. Select your village from the dropdown.');
-      return;
-    }
-
-    setIsDetectingGps(true);
-    const onSuccess = (pos: GeolocationPosition) => {
-      const coords = {
-        lat: Number(pos.coords.latitude.toFixed(6)),
-        lng: Number(pos.coords.longitude.toFixed(6)),
-      };
-      setCustomerGpsCoords(coords);
-      const nearest = findNearestVillage(coords, locations);
-      if (nearest) {
-        selectVillage(nearest.id);
-      } else {
-        showToast('Live GPS location detected!');
-      }
-      setIsDetectingGps(false);
-    };
-
-    const onError = (err: GeolocationPositionError) => {
-      showToast(
-        err.code === 1
-          ? 'Location permission denied. Select your village from the dropdown.'
-          : 'Could not detect GPS right now. Select your village from the dropdown.'
-      );
-      setIsDetectingGps(false);
-    };
-
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      (firstErr) => {
-        if (firstErr.code === 1) {
-          onError(firstErr);
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(onSuccess, onError, {
-          enableHighAccuracy: false,
-          timeout: 15000,
-          maximumAge: 300000,
-        });
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
-    );
-  };
-
   return (
     <div className="px-4 pt-3.5 pb-28 space-y-5">
-      {/* Simple Village Dropdown + Auto-Detect GPS Selector */}
-      <section className="card-surface rounded-2xl p-3 space-y-2">
+      {/* Live GPS Location Detection Banner */}
+      <section className="card-surface rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <label
-            htmlFor="home-village-select"
-            className="text-[11px] font-semibold text-[#6B7280] flex items-center gap-1"
-          >
-            <MapPin className="w-3.5 h-3.5 text-[#EA580C]" />
-            <span>{lang === 'hi' ? 'अपना गाँव / क्षेत्र चुनें' : 'Delivery Village / Area'}</span>
-          </label>
-          {customerGpsCoords && (
-            <span className="text-[10px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2 py-0.5 rounded-full">
-              GPS Live ✓
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <select
-            id="home-village-select"
-            value={hasChosenVillage ? selectedVillageId : ''}
-            onChange={(e) => {
-              if (e.target.value) selectVillage(e.target.value);
-            }}
-            className="flex-1 min-w-0 rounded-xl border border-[#E8ECF0] bg-[#F5F7FA] focus:bg-white px-3 py-2 text-[13px] font-semibold text-[#111827] focus:outline-none focus:border-[#EA580C]"
-          >
-            <option value="">
-              {lang === 'hi' ? '-- गाँव चुनें (13 क्षेत्र) --' : '-- Select Village (13 Areas) --'}
-            </option>
-            {locations.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name[lang]} ({v.etaRange})
-              </option>
-            ))}
-          </select>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#6B7280] flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+              <span>
+                {lang === 'hi' ? 'लाइव डिलीवरी लोकेशन (GPS)' : 'Live Delivery Location (GPS)'}
+              </span>
+            </p>
+            {customerGpsCoords && liveQuote ? (
+              <p className="text-[12px] font-bold text-[#15803D] mt-0.5 tabular-nums">
+                {liveQuote.distanceKm.toFixed(2)} km from {displayCafeName} •{' '}
+                {liveQuote.freeDeliveryApplied
+                  ? 'FREE Delivery'
+                  : `Est. Delivery ₹${liveQuote.deliveryFee} (₹10/km)`}
+              </p>
+            ) : (
+              <p className="text-[11px] text-[#6B7280] mt-0.5">
+                {lang === 'hi'
+                  ? 'सटीक ₹10/किमी डिलीवरी शुल्क जानने के लिए लाइव लोकेशन चालू करें।'
+                  : 'Detect your live GPS to calculate exact ₹10/km delivery fee.'}
+              </p>
+            )}
+            {customerGpsCoords && (
+              <p className="text-[10px] text-[#6B7280] font-mono mt-0.5">
+                {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
+                {gpsAccuracyMeters != null ? ` (±${gpsAccuracyMeters}m)` : ''}
+              </p>
+            )}
+          </div>
 
           <button
             type="button"
-            disabled={isDetectingGps}
-            onClick={handleAutoDetectGps}
-            className="shrink-0 px-3 py-2 rounded-xl bg-[#FFF7ED] hover:bg-orange-100 border border-orange-200 text-[#C2410C] text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60"
+            disabled={isDetectingLocation}
+            onClick={() => void detectLiveLocation()}
+            className="shrink-0 px-3 py-2 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60"
           >
-            {isDetectingGps ? (
+            {isDetectingLocation ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Crosshair className="w-3.5 h-3.5" />
             )}
-            <span>{isDetectingGps ? 'GPS...' : 'Auto GPS'}</span>
+            <span>
+              {isDetectingLocation
+                ? lang === 'hi'
+                  ? 'खोज रहे...'
+                  : 'Detecting...'
+                : customerGpsCoords
+                ? lang === 'hi'
+                  ? 'रिफ्रेश GPS'
+                  : 'Refresh GPS'
+                : lang === 'hi'
+                ? 'लाइव लोकेशन खोजें'
+                : 'Detect Live Location'}
+            </span>
           </button>
         </div>
+
+        {gpsError && (
+          <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] font-medium text-[#991B1B] flex items-start gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{gpsError}</span>
+          </div>
+        )}
       </section>
 
       {/* Live Active Order Card */}
@@ -280,40 +241,6 @@ export const HomeScreen: React.FC = () => {
             </div>
           ))}
         </div>
-      </section>
-
-      {/* "Kuch Bhi Mangwao" Custom Delivery Card */}
-      <section>
-        <button
-          type="button"
-          onClick={() => setIsCustomOrderOpen(true)}
-          className="w-full text-left card-surface rounded-2xl p-3.5 border-[#EA580C]/30 bg-gradient-to-r from-[#FFF7ED] via-white to-white hover:border-[#EA580C] flex items-center justify-between gap-3 transition"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-[#EA580C] text-white flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(234,88,12,0.22)]">
-              <PackagePlus className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h2 className="font-heading text-[14px] font-extrabold text-[#111827] leading-tight">
-                  {lang === 'hi' ? 'कुछ भी मँगवाओ' : 'Kuch Bhi Mangwao'}
-                </h2>
-                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[#15803D] text-white leading-none">
-                  Live
-                </span>
-              </div>
-              <p className="text-[11px] text-[#6B7280] mt-0.5 line-clamp-1">
-                {lang === 'hi'
-                  ? 'दवाई, किराना या कोई भी सामान — लिस्ट लिखें या फोटो भेजें'
-                  : 'Medicines, groceries & market items — type list or upload photo'}
-              </p>
-            </div>
-          </div>
-          <span className="shrink-0 px-3 py-1.5 rounded-xl bg-[#111827] text-white text-[11px] font-semibold inline-flex items-center gap-0.5">
-            <span>{lang === 'hi' ? 'ऑर्डर' : 'Order'}</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </span>
-        </button>
       </section>
 
       {/* Compact Approved Cafes Switcher Strip + Single Featured Cafe Card */}
@@ -444,9 +371,9 @@ export const HomeScreen: React.FC = () => {
               {activeCafeStore.isOpen ? 'OPEN' : 'CLOSED'}
             </span>
 
-            <span className="inline-flex items-center gap-1 bg-white/95 text-[#111827] px-2.5 py-1 rounded-full text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1 bg-white/95 text-[#111827] px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums">
               <MapPin className="w-3 h-3 text-[#EA580C]" />
-              {currentVillage.name[lang]}
+              {liveQuote ? `${liveQuote.distanceKm.toFixed(1)} km away` : getShortArea(activeCafeStore)}
             </span>
           </div>
 
@@ -578,10 +505,6 @@ export const HomeScreen: React.FC = () => {
         </div>
       </section>
       )}
-      <KuchBhiMangwaoModal
-        isOpen={isCustomOrderOpen}
-        onClose={() => setIsCustomOrderOpen(false)}
-      />
     </div>
   );
 };

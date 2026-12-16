@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ExternalLink,
   IndianRupee,
+  KeyRound,
   Loader2,
   LogOut,
   MapPin,
@@ -45,7 +46,6 @@ export const DeliveryPanelScreen: React.FC = () => {
   const {
     activeCafeStore,
     activeCafeCoords,
-    locations,
     deliveryPartners,
     orders,
     getCustomerByPhone,
@@ -64,6 +64,7 @@ export const DeliveryPanelScreen: React.FC = () => {
     order: Order;
     nextStatus: 'delivered' | 'cancelled';
   } | null>(null);
+  const [deliveryOtpInput, setDeliveryOtpInput] = useState<string>('');
   const [custStars, setCustStars] = useState<number>(5);
   const [custReason, setCustReason] = useState<string>('');
   const [ratingError, setRatingError] = useState<string>('');
@@ -149,6 +150,7 @@ export const DeliveryPanelScreen: React.FC = () => {
 
   const openMandatoryRatingModal = (order: Order, nextStatus: 'delivered' | 'cancelled') => {
     setRatingModal({ order, nextStatus });
+    setDeliveryOtpInput('');
     setCustStars(nextStatus === 'delivered' ? 5 : 1);
     setCustReason(nextStatus === 'delivered' ? 'Smooth delivery' : '');
     setRatingError('');
@@ -157,6 +159,13 @@ export const DeliveryPanelScreen: React.FC = () => {
   const handleSubmitCustomerRating = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ratingModal) return;
+
+    const cleanOtp = deliveryOtpInput.replace(/\D/g, '').slice(0, 4);
+    if (ratingModal.nextStatus === 'delivered' && cleanOtp.length !== 4) {
+      setRatingError('Please enter the 4-digit Delivery OTP provided by the customer.');
+      return;
+    }
+
     const cleanReason = sanitizeText(custReason, 200);
     if (!cleanReason) {
       setRatingError('Please choose or enter a reason.');
@@ -165,14 +174,20 @@ export const DeliveryPanelScreen: React.FC = () => {
     setRatingError('');
     setIsSubmitting(true);
     try {
-      await submitDeliveryCustomerRating({
+      const res = await submitDeliveryCustomerRating({
         orderId: ratingModal.order.id,
         deliveryPartnerId: partner?.id ?? ratingModal.order.deliveryPartnerId ?? '',
         rating: sanitizeRating(custStars),
         reason: cleanReason,
         nextStatus: ratingModal.nextStatus,
+        otp: ratingModal.nextStatus === 'delivered' ? cleanOtp : null,
       });
+      if (!res.ok) {
+        setRatingError(res.errorMessage || 'Invalid Delivery OTP. Please verify with customer.');
+        return;
+      }
       setRatingModal(null);
+      setDeliveryOtpInput('');
       void loadTodaySummary();
     } finally {
       setIsSubmitting(false);
@@ -433,10 +448,8 @@ export const DeliveryPanelScreen: React.FC = () => {
               const cust = getCustomerByPhone(order.customerPhone);
               const isDefaulter = Boolean(cust?.isDefaulter);
               const isUpiPaid = order.paymentMode === 'upi' && order.paymentStatus === 'paid';
-              const matchedVillage = locations.find((v) => v.id === order.villageId);
-              const navLat = order.customerLat ?? matchedVillage?.latitude ?? null;
-              const navLng = order.customerLng ?? matchedVillage?.longitude ?? null;
-              const hasLivePin = order.customerLat != null && order.customerLng != null;
+              const navLat = order.customerLat ?? null;
+              const navLng = order.customerLng ?? null;
               const assignedPartner = order.deliveryPartnerId
                 ? deliveryPartners.find((dp) => dp.id === order.deliveryPartnerId)
                 : undefined;
@@ -528,12 +541,11 @@ export const DeliveryPanelScreen: React.FC = () => {
                       <p className="text-[12px] text-[#6B7280] flex items-start gap-1">
                         <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
                         <span>
-                          <strong className="text-[#111827]">{order.villageName.en}</strong> —{' '}
-                          {order.landmark}
+                          <strong className="text-[#111827]">Landmark:</strong> {order.landmark}
                         </span>
                       </p>
 
-                      {/* Clickable Google Maps Navigation Link using Customer's Shared Live Coordinates */}
+                      {/* Clickable Google Maps Navigation Link using Customer's Live GPS Coordinates */}
                       {navLat != null && navLng != null && (
                         <a
                           href={buildGoogleMapsUrl(navLat, navLng)}
@@ -542,11 +554,7 @@ export const DeliveryPanelScreen: React.FC = () => {
                           className="mt-1.5 w-full py-2 px-3 rounded-lg bg-white hover:bg-[#FFF7ED] border border-orange-200 text-[#C2410C] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
                         >
                           <Navigation className="w-3.5 h-3.5" />
-                          <span>
-                            {hasLivePin
-                              ? 'Navigate to Customer (Live GPS)'
-                              : 'Navigate to Village (Google Maps)'}
-                          </span>
+                          <span>Navigate to Customer (Live GPS)</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
@@ -607,24 +615,29 @@ export const DeliveryPanelScreen: React.FC = () => {
         )}
       </div>
 
-      {/* Mandatory Customer Rating + Reason Modal */}
+      {/* Delivery OTP Verification + Mandatory Customer Rating Modal */}
       {ratingModal && (
         <div className="fixed inset-0 z-50 bg-[#111827]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-[440px] bg-white rounded-t-3xl sm:rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden">
+          <div className="w-full max-w-[440px] bg-white rounded-t-3xl sm:rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden max-h-[92vh] overflow-y-auto">
             <div className="px-5 py-4 border-b border-[#E8ECF0] flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[#EA580C]">
-                  Mandatory Customer Rating
+                  {ratingModal.nextStatus === 'delivered'
+                    ? 'OTP Verification & Customer Rating'
+                    : 'Mandatory Customer Rating'}
                 </p>
                 <h2 className="font-heading text-[16px] font-bold text-[#111827]">
                   {ratingModal.nextStatus === 'delivered'
-                    ? `Complete Delivery • ${ratingModal.order.id}`
+                    ? `Verify Delivery OTP • ${ratingModal.order.id}`
                     : `Cancelled / Refused • ${ratingModal.order.id}`}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setRatingModal(null)}
+                onClick={() => {
+                  setRatingModal(null);
+                  setDeliveryOtpInput('');
+                }}
                 className="w-8 h-8 rounded-full bg-[#F5F7FA] flex items-center justify-center text-[#111827]"
               >
                 <X className="w-4 h-4" />
@@ -632,6 +645,41 @@ export const DeliveryPanelScreen: React.FC = () => {
             </div>
 
             <form onSubmit={(e) => void handleSubmitCustomerRating(e)} className="p-5 space-y-4">
+              {ratingModal.nextStatus === 'delivered' && (
+                <div className="rounded-2xl bg-[#FFF7ED] border border-orange-200 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-[#C2410C]">
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <label
+                      htmlFor="delivery-otp-input"
+                      className="text-[12px] font-bold uppercase tracking-wide"
+                    >
+                      Enter Customer&apos;s 4-Digit Delivery OTP *
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-[#9A3412] leading-snug">
+                    Ask <strong className="text-[#111827]">{ratingModal.order.customerName}</strong> for
+                    the 4-digit OTP shown on their My Orders screen before handing over the order.
+                  </p>
+                  <input
+                    id="delivery-otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    required
+                    maxLength={4}
+                    pattern="\d{4}"
+                    value={deliveryOtpInput}
+                    onChange={(e) => {
+                      setDeliveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setRatingError('');
+                    }}
+                    placeholder="• • • •"
+                    className="w-full rounded-xl border-2 border-orange-300 bg-white px-4 py-3 text-center font-mono text-[24px] font-extrabold tracking-[0.45em] text-[#111827] placeholder:tracking-[0.35em] placeholder:text-slate-300 focus:outline-none focus:border-[#EA580C]"
+                  />
+                </div>
+              )}
+
               <div className="text-center">
                 <p className="text-[13px] text-[#6B7280]">
                   Rate <strong className="text-[#111827]">{ratingModal.order.customerName}</strong>{' '}
@@ -706,18 +754,23 @@ export const DeliveryPanelScreen: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className={`w-full py-3 rounded-xl text-white font-semibold text-[14px] transition disabled:opacity-60 ${
+                disabled={
+                  isSubmitting ||
+                  (ratingModal.nextStatus === 'delivered' && deliveryOtpInput.length !== 4)
+                }
+                className={`w-full py-3 rounded-xl text-white font-semibold text-[14px] transition disabled:opacity-55 ${
                   ratingModal.nextStatus === 'delivered'
                     ? 'bg-[#15803D] hover:bg-[#166534]'
                     : 'bg-[#DC2626] hover:bg-red-700'
                 }`}
               >
                 {isSubmitting
-                  ? 'Saving...'
-                  : `Submit ${custStars}★ & Mark ${
-                      ratingModal.nextStatus === 'delivered' ? 'Delivered' : 'Cancelled'
-                    }`}
+                  ? ratingModal.nextStatus === 'delivered'
+                    ? 'Verifying OTP...'
+                    : 'Saving...'
+                  : ratingModal.nextStatus === 'delivered'
+                  ? `Verify OTP & Mark Delivered (${custStars}★)`
+                  : `Submit ${custStars}★ & Mark Cancelled`}
               </button>
             </form>
           </div>

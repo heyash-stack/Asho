@@ -21,6 +21,8 @@ export const DEFAULT_CAFE_COORDS: Coordinates = {
   lng: DEFAULT_CAFE_LOCATION.longitude,
 };
 
+export const DEFAULT_DISPATCH_WHATSAPP = '917037313650';
+
 /**
  * Primary Admin email guaranteed full `/admin` access alongside `profiles.role === 'admin'`.
  */

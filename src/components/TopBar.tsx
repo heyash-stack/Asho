@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, MapPin, Search, User, X } from 'lucide-react';
+import { Crosshair, Loader2, MapPin, Search, User, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const TopBar: React.FC = () => {
@@ -9,8 +9,11 @@ export const TopBar: React.FC = () => {
   const {
     lang,
     toggleLang,
-    currentVillage,
-    setVillageModalOpen,
+    activeCafeStore,
+    customerGpsCoords,
+    isDetectingLocation,
+    detectLiveLocation,
+    computeDeliveryQuote,
     searchQuery,
     setSearchQuery,
     authUser,
@@ -31,34 +34,63 @@ export const TopBar: React.FC = () => {
     (o) => o.status !== 'delivered' && o.status !== 'cancelled'
   ).length;
   const showSearch = pathname === '/' || pathname === '/menu';
+  const liveQuote = customerGpsCoords ? computeDeliveryQuote(customerGpsCoords) : null;
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-[#E8ECF0]">
       <div className="px-4 pt-3 pb-3">
         <div className="flex items-center justify-between gap-2">
-          {/* Compact Village / Area Selector Pill */}
+          {/* Live Location Detection Button */}
           <button
             type="button"
-            onClick={() => setVillageModalOpen(true)}
-            className="flex items-center gap-2 min-w-0 text-left group rounded-xl py-0.5 pr-2 hover:bg-[#F5F7FA] transition"
+            disabled={isDetectingLocation}
+            onClick={() => void detectLiveLocation()}
+            className="flex items-center gap-2 min-w-0 text-left group rounded-xl py-0.5 pr-2 hover:bg-[#F5F7FA] transition disabled:opacity-70"
           >
-            <div className="w-8 h-8 rounded-full bg-[#FFF7ED] text-[#EA580C] border border-orange-100 flex items-center justify-center shrink-0">
-              <MapPin className="w-4 h-4" />
+            <div
+              className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 ${
+                customerGpsCoords
+                  ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
+                  : 'bg-[#FFF7ED] text-[#EA580C] border-orange-100'
+              }`}
+            >
+              {isDetectingLocation ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : customerGpsCoords ? (
+                <MapPin className="w-4 h-4" />
+              ) : (
+                <Crosshair className="w-4 h-4" />
+              )}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-medium text-[#6B7280] leading-none">
-                  {lang === 'hi' ? 'डिलीवरी:' : 'Delivering to'}
+                  {customerGpsCoords
+                    ? lang === 'hi'
+                      ? 'लाइव GPS सक्रिय'
+                      : 'Live GPS Active'
+                    : lang === 'hi'
+                    ? 'डिलीवरी लोकेशन'
+                    : 'Delivery Location'}
                 </span>
-                <span className="text-[10px] font-semibold text-[#15803D] bg-[#F0FDF4] px-1.5 py-0.5 rounded-md leading-none">
-                  {currentVillage.etaRange}
+                <span className="text-[10px] font-semibold text-[#15803D] bg-[#F0FDF4] px-1.5 py-0.5 rounded-md leading-none tabular-nums">
+                  {liveQuote
+                    ? `${liveQuote.distanceKm.toFixed(1)} km`
+                    : activeCafeStore.etaMins || '20 mins'}
                 </span>
               </div>
               <div className="flex items-center gap-1 mt-0.5">
-                <span className="font-heading text-[14px] font-bold text-[#111827] truncate max-w-[185px] sm:max-w-[225px]">
-                  {currentVillage.name[lang]}
+                <span className="font-heading text-[13px] font-bold text-[#111827] truncate max-w-[195px] sm:max-w-[235px]">
+                  {isDetectingLocation
+                    ? lang === 'hi'
+                      ? 'लोकेशन खोजी जा रही है...'
+                      : 'Detecting location...'
+                    : customerGpsCoords
+                    ? `${customerGpsCoords.lat.toFixed(4)}, ${customerGpsCoords.lng.toFixed(4)}`
+                    : lang === 'hi'
+                    ? 'लाइव लोकेशन खोजें'
+                    : 'Detect Live Location'}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
               </div>
             </div>
           </button>

@@ -1,4 +1,4 @@
-import { Coordinates, Village } from '../types';
+import { Coordinates } from '../types';
 import { DEFAULT_CAFE_COORDS } from '../config/cafeLocation';
 
 /**
@@ -50,14 +50,13 @@ export function calculateDistanceDeliveryFee(params: {
 }
 
 /**
- * Resolves the customer's exact distance in km from the Cafe using live GPS
- * coordinates (Haversine formula) whenever captured, or mapped village coordinates.
+ * Resolves the customer's exact distance in km from the selected Cafe strictly using
+ * live GPS coordinates (Haversine formula).
  */
 export function resolveDeliveryDistanceKm(params: {
   cafeCoords?: Coordinates;
-  village: Village | null;
   customerGps?: Coordinates | null;
-}): { distanceKm: number; source: 'gps' | 'village' } | null {
+}): { distanceKm: number; source: 'gps' } | null {
   const origin = params.cafeCoords ?? CAFE_FIXED_COORDS;
 
   if (
@@ -75,38 +74,5 @@ export function resolveDeliveryDistanceKm(params: {
     }
   }
 
-  if (params.village) {
-    if (params.village.latitude != null && params.village.longitude != null) {
-      return {
-        distanceKm: calculateHaversineKm(origin, {
-          lat: params.village.latitude,
-          lng: params.village.longitude,
-        }),
-        source: 'village',
-      };
-    }
-    if (params.village.distanceKm != null) {
-      return { distanceKm: params.village.distanceKm, source: 'village' };
-    }
-    return { distanceKm: 1.5, source: 'village' };
-  }
-
   return null;
-}
-
-/**
- * Finds the closest active village to a given GPS coordinate.
- */
-export function findNearestVillage(coords: Coordinates, villages: Village[]): Village | null {
-  let best: Village | null = null;
-  let bestKm = Infinity;
-  for (const v of villages) {
-    if (v.latitude == null || v.longitude == null) continue;
-    const km = calculateHaversineKm(coords, { lat: v.latitude, lng: v.longitude });
-    if (km < bestKm) {
-      bestKm = km;
-      best = v;
-    }
-  }
-  return best;
 }

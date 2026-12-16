@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
+import { buildGoogleMapsUrl, DEFAULT_DISPATCH_WHATSAPP } from '../config/cafeLocation';
 import { uploadPaymentProof } from '../lib/supabaseService';
 import {
   CustomerProfile,
@@ -42,8 +42,6 @@ import {
   buildUpiAppDeepLinks,
   DEFAULT_UPI_ID,
 } from '../utils/upi';
-import { findNearestVillage } from '../utils/distance';
-import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import {
   buildValidatedScheduleIso,
   CAFE_OPERATING_HOURS_LABEL,
@@ -63,18 +61,18 @@ import {
 export const CartCheckoutScreen: React.FC = () => {
   const {
     lang,
-    locations,
     activeCafeStore,
     products,
     appSettings,
     authUser,
     userProfile,
     checkCustomerDefaulter,
-    selectedVillageId,
-    hasChosenVillage,
-    selectVillage,
     customerGpsCoords,
     setCustomerGpsCoords,
+    gpsAccuracyMeters,
+    isDetectingLocation,
+    gpsError,
+    detectLiveLocation,
     computeDeliveryQuote,
     cart,
     addToCart,
@@ -96,9 +94,6 @@ export const CartCheckoutScreen: React.FC = () => {
 
   const [customerName, setCustomerName] = useState(savedCustomer.name);
   const [customerPhone, setCustomerPhone] = useState(savedCustomer.phone);
-  const [checkoutVillageId, setCheckoutVillageId] = useState<string>(
-    hasChosenVillage ? selectedVillageId : ''
-  );
   const [landmark, setLandmark] = useState(savedCustomer.landmark);
   const [instructions, setInstructions] = useState('');
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
@@ -136,44 +131,23 @@ export const CartCheckoutScreen: React.FC = () => {
   const [scheduleDate, setScheduleDate] = useState<string>(() => getDefaultScheduleSelection().date);
   const [scheduleTime, setScheduleTime] = useState<string>(() => getDefaultScheduleSelection().time);
 
-  const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
-  const [gpsErrorMsg, setGpsErrorMsg] = useState('');
-  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
+  const [gpsLocalError, setGpsLocalError] = useState('');
 
   const [checkedProfile, setCheckedProfile] = useState<CustomerProfile | null>(null);
   const [isCheckingEligibility, setIsCheckingEligibility] = useState(false);
-
-  // Sync checkout village if user selects one via TopBar modal
-  useEffect(() => {
-    if (hasChosenVillage && selectedVillageId && !selectedAddressId) {
-      setCheckoutVillageId(selectedVillageId);
-    }
-  }, [hasChosenVillage, selectedVillageId, selectedAddressId]);
 
   const applySavedAddress = useCallback(
     (addr: UserAddress) => {
       setSelectedAddressId(addr.id);
       setAddressActionError('');
 
-      const normTarget = addr.villageName.trim().toLowerCase();
-      const matchedVillage = locations.find(
-        (v) =>
-          v.id.toLowerCase() === normTarget ||
-          v.name.en.trim().toLowerCase() === normTarget ||
-          v.name.hi.trim().toLowerCase() === normTarget
-      );
-      if (matchedVillage) {
-        setCheckoutVillageId(matchedVillage.id);
-      }
-
       setLandmark(addr.landmark);
       setInstructions(addr.instructions ?? '');
 
       if (addr.lat != null && addr.lng != null) {
         setCustomerGpsCoords({ lat: addr.lat, lng: addr.lng });
-        setGpsAccuracyMeters(null);
-        setGpsErrorMsg('');
+        setGpsLocalError('');
         setGpsStatusMsg(
           `Saved GPS pin (${addr.lat.toFixed(5)}, ${addr.lng.toFixed(5)})`
         );
@@ -182,7 +156,7 @@ export const CartCheckoutScreen: React.FC = () => {
       setSaveForFuture(false);
       setMakeDefaultAddress(false);
     },
-    [locations, setCustomerGpsCoords]
+    [setCustomerGpsCoords]
   );
 
   // Auto-select default saved address once on load for signed-in returning customers
@@ -201,11 +175,6 @@ export const CartCheckoutScreen: React.FC = () => {
       applySavedAddress(preferred);
     }
   }, [authUser?.id, isLoadingAddresses, userAddresses, applySavedAddress]);
-
-  const selectedVillageObj = useMemo(
-    () => (checkoutVillageId ? locations.find((v) => v.id === checkoutVillageId) ?? null : null),
-    [checkoutVillageId, locations]
-  );
 
   const displayCafeName =
     activeCafeStore.name.en === 'Asho Town Cafe'
@@ -260,16 +229,14 @@ export const CartCheckoutScreen: React.FC = () => {
       .filter((x): x is { product: Product; quantity: number } => x !== null);
   }, [cart, products]);
 
-  // Distance-Based Delivery Quote (₹10/km via Haversine from ChahaChillum Cafe to shared Live GPS)
+  // Distance-Based Delivery Quote (₹10/km via Haversine from Selected Cafe to detected Live GPS)
   const deliveryQuote = useMemo(() => {
     if (!customerGpsCoords) return null;
     return computeDeliveryQuote(
-      checkoutVillageId || null,
       customerGpsCoords,
       Boolean(checkedProfile?.freeDeliveryEnabled)
     );
   }, [
-    checkoutVillageId,
     customerGpsCoords,
     computeDeliveryQuote,
     checkedProfile?.freeDeliveryEnabled,
@@ -379,9 +346,8 @@ export const CartCheckoutScreen: React.FC = () => {
     const missing: string[] = [];
     if (cleanName.length < 2) missing.push(lang === 'hi' ? 'पूरा नाम' : 'Full Name');
     if (!isValidIndianPhone(cleanPhone)) missing.push(lang === 'hi' ? '10-अंकीय मोबाइल नंबर' : '10-digit Phone');
-    if (!checkoutVillageId) missing.push(lang === 'hi' ? 'गाँव / क्षेत्र' : 'Village / Area');
-    if (cleanLandmark.length < 3) missing.push(lang === 'hi' ? 'पता / लैंडमार्क' : 'Address / Landmark');
-    if (!customerGpsCoords) missing.push(lang === 'hi' ? 'लाइव लोकेशन (GPS)' : 'Share Live Location');
+    if (cleanLandmark.length < 3) missing.push(lang === 'hi' ? 'घर / लैंडमार्क विवरण' : 'Landmark / House Details');
+    if (!customerGpsCoords) missing.push(lang === 'hi' ? 'लाइव लोकेशन (GPS)' : 'Detect Live Location');
     if (deliveryTiming === 'later' && !validatedSchedule.iso) {
       missing.push(lang === 'hi' ? 'शेड्यूल समय' : 'Valid Schedule Time');
     }
@@ -389,7 +355,6 @@ export const CartCheckoutScreen: React.FC = () => {
   }, [
     cleanName,
     cleanPhone,
-    checkoutVillageId,
     cleanLandmark,
     customerGpsCoords,
     deliveryTiming,
@@ -411,96 +376,22 @@ export const CartCheckoutScreen: React.FC = () => {
         upiId: DEFAULT_UPI_ID,
         payeeName: 'Asho',
         amount: checkoutGrandTotal,
-        note: selectedVillageObj
-          ? `Asho Cafe - ${selectedVillageObj.name.en}`
-          : 'Asho Cafe Order',
+        note: `Asho - ${displayCafeName}`,
       }),
-    [checkoutGrandTotal, selectedVillageObj]
+    [checkoutGrandTotal, displayCafeName]
   );
 
-  const handleDetectGpsLocation = () => {
-    setGpsErrorMsg('');
+  const handleDetectGpsLocation = async () => {
+    setGpsLocalError('');
     setGpsStatusMsg('');
-
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setGpsErrorMsg(
-        'Live GPS requires HTTPS (or localhost). Open the app over HTTPS, or select your village from the dropdown.'
-      );
+    const res = await detectLiveLocation();
+    if (!res.ok || !res.coords) {
+      setGpsLocalError(res.errorMessage || 'Unable to detect live GPS location right now.');
       return;
     }
-
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsErrorMsg('GPS is not supported on this device/browser. Please select your village.');
-      return;
-    }
-
-    setIsLocatingGps(true);
-
-    const onSuccess = (pos: GeolocationPosition) => {
-      const coords = {
-        lat: Number(pos.coords.latitude.toFixed(6)),
-        lng: Number(pos.coords.longitude.toFixed(6)),
-      };
-      setCustomerGpsCoords(coords);
-      setGpsAccuracyMeters(
-        Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null
-      );
-
-      if (!checkoutVillageId) {
-        const nearest = findNearestVillage(coords, locations);
-        if (nearest) {
-          setCheckoutVillageId(nearest.id);
-          selectVillage(nearest.id);
-        }
-      }
-
-      setGpsErrorMsg('');
-      setGpsStatusMsg(
-        `GPS locked at ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` +
-          (Number.isFinite(pos.coords.accuracy) ? ` (±${Math.round(pos.coords.accuracy)}m)` : '')
-      );
-      setIsLocatingGps(false);
-    };
-
-    const handleFinalError = (err: GeolocationPositionError) => {
-      let msg = 'Unable to read GPS location right now. Please select your village from the dropdown.';
-      if (err.code === 1) {
-        if (err.message?.toLowerCase().includes('permissions policy')) {
-          msg = 'Location access was blocked by site permissions policy. Please refresh after deploying the latest build.';
-        } else {
-          msg =
-            'Location permission denied. Please allow Location access in your browser/phone settings and tap Retry.';
-        }
-      } else if (err.code === 2) {
-        msg =
-          'GPS signal unavailable. Turn ON device Location / GPS (or Wi-Fi) and tap Retry, or select your village.';
-      } else if (err.code === 3) {
-        msg =
-          'GPS timed out indoors. Move near a window or turn on Wi-Fi/Location and tap Retry.';
-      }
-      setGpsErrorMsg(msg);
-      setIsLocatingGps(false);
-    };
-
-    // Stage 1: Try high-accuracy satellite GPS first; auto-fallback to faster network/Wi-Fi location if indoors/timed out
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      (firstErr) => {
-        if (firstErr.code === 1) {
-          handleFinalError(firstErr);
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(onSuccess, handleFinalError, {
-          enableHighAccuracy: false,
-          timeout: 15000,
-          maximumAge: 300000,
-        });
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 8000,
-        maximumAge: 30000,
-      }
+    setGpsLocalError('');
+    setGpsStatusMsg(
+      `GPS locked at ${res.coords.lat.toFixed(5)}, ${res.coords.lng.toFixed(5)}`
     );
   };
 
@@ -566,13 +457,22 @@ export const CartCheckoutScreen: React.FC = () => {
         }
       }
 
-      if (authUser && !selectedAddressId && saveForFuture && selectedVillageObj && cleanLandmark.length >= 3) {
+      if (!customerGpsCoords) {
+        setError(
+          lang === 'hi'
+            ? 'कृपया पहले अपनी लाइव GPS लोकेशन डिटेक्ट करें।'
+            : 'Please detect your Live GPS location first.'
+        );
+        return;
+      }
+
+      if (authUser && !selectedAddressId && saveForFuture && cleanLandmark.length >= 3) {
         await saveUserAddress({
-          villageName: selectedVillageObj.name.en,
+          villageName: 'Live GPS',
           landmark: cleanLandmark,
           instructions: cleanInstructions || undefined,
-          lat: customerGpsCoords?.lat ?? null,
-          lng: customerGpsCoords?.lng ?? null,
+          lat: customerGpsCoords.lat,
+          lng: customerGpsCoords.lng,
           isDefault: makeDefaultAddress || userAddresses.length === 0,
         });
       }
@@ -585,14 +485,13 @@ export const CartCheckoutScreen: React.FC = () => {
       const placed: Order = await placeCartOrder({
         customerName: cleanName,
         customerPhone: cleanPhone,
-        villageId: checkoutVillageId,
         landmark: combinedLandmark,
         paymentMode: isCodEnabledForUser ? paymentMode : 'upi',
         paymentStatus: resolvedPaymentStatus,
         upiRef: paymentMode === 'upi' ? sanitizeUpiRef(upiRef) || undefined : undefined,
         paymentProofUrl: uploadedProofUrl,
-        customerLat: customerGpsCoords?.lat ?? null,
-        customerLng: customerGpsCoords?.lng ?? null,
+        customerLat: customerGpsCoords.lat,
+        customerLng: customerGpsCoords.lng,
         distanceKm: deliveryQuote?.distanceKm ?? null,
         freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
         promoCode: appliedPromo?.valid ? appliedPromo.code ?? null : null,
@@ -655,9 +554,11 @@ export const CartCheckoutScreen: React.FC = () => {
       openAccountVerification();
       return;
     }
-    if (!selectedVillageObj) {
+    if (!customerGpsCoords) {
       setAddressActionError(
-        lang === 'hi' ? 'कृपया पहले अपना गाँव / क्षेत्र चुनें।' : 'Please select your Village / Area first.'
+        lang === 'hi'
+          ? 'कृपया पहले अपनी लाइव GPS लोकेशन डिटेक्ट करें।'
+          : 'Please detect your Live GPS location first.'
       );
       return;
     }
@@ -665,7 +566,7 @@ export const CartCheckoutScreen: React.FC = () => {
       setAddressActionError(
         lang === 'hi'
           ? 'कृपया पता / नज़दीकी पहचान (कम से कम 3 अक्षर) दर्ज करें।'
-          : 'Please enter a Landmark / Address (at least 3 characters).'
+          : 'Please enter a Landmark / House Details (at least 3 characters).'
       );
       return;
     }
@@ -673,11 +574,11 @@ export const CartCheckoutScreen: React.FC = () => {
     setIsSavingAddress(true);
     try {
       const res = await saveUserAddress({
-        villageName: selectedVillageObj.name.en,
+        villageName: 'Live GPS',
         landmark: cleanLandmark,
         instructions: cleanInstructions || undefined,
-        lat: customerGpsCoords?.lat ?? null,
-        lng: customerGpsCoords?.lng ?? null,
+        lat: customerGpsCoords.lat,
+        lng: customerGpsCoords.lng,
         isDefault: makeDefaultAddress || userAddresses.length === 0,
       });
       if (!res.ok) {
@@ -726,12 +627,10 @@ export const CartCheckoutScreen: React.FC = () => {
           </h1>
           <p className="text-[12px] text-[#6B7280]">{displayCafeName}</p>
         </div>
-        {selectedVillageObj && (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2.5 py-1 rounded-full">
-            <Clock className="w-3 h-3" />
-            {selectedVillageObj.etaRange}
-          </span>
-        )}
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#15803D] bg-[#F0FDF4] border border-green-200 px-2.5 py-1 rounded-full">
+          <Clock className="w-3 h-3" />
+          {activeCafeStore.etaMins || '20–25 mins'}
+        </span>
       </div>
 
       {/* Items Card + Dynamic Distance-Based Bill Summary (NO public free-delivery threshold banner!) */}
@@ -1139,49 +1038,26 @@ export const CartCheckoutScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-              {lang === 'hi' ? 'गाँव / क्षेत्र *' : 'Village / Area *'}
-            </label>
-            <select
-              required
-              value={checkoutVillageId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setCheckoutVillageId(nextId);
-                setSelectedAddressId(null);
-                if (nextId) selectVillage(nextId);
-              }}
-              className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] font-medium text-[#111827] focus:outline-none focus:border-[#EA580C]"
-            >
-              <option value="">
-                {lang === 'hi' ? '-- अपना गाँव चुनें --' : '-- Select Village / Area --'}
-              </option>
-              {locations.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name[lang]} ({v.etaRange})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
-              {lang === 'hi' ? 'घर / नज़दीकी पहचान *' : 'Address / Landmark *'}
-            </label>
-            <input
-              type="text"
-              required
-              value={landmark}
-              onChange={(e) => {
-                setLandmark(e.target.value);
-                setSelectedAddressId(null);
-              }}
-              placeholder={lang === 'hi' ? 'मेन रोड, मंदिर के पास' : 'House no., Near Mandir, Road'}
-              className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
-            />
-          </div>
+        {/* Mandatory Landmark / House Details Input */}
+        <div>
+          <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+            {lang === 'hi' ? 'मकान नंबर / नज़दीकी पहचान (Landmark) *' : 'Landmark / House Details *'}
+          </label>
+          <input
+            type="text"
+            required
+            value={landmark}
+            onChange={(e) => {
+              setLandmark(e.target.value);
+              setSelectedAddressId(null);
+            }}
+            placeholder={
+              lang === 'hi'
+                ? 'मकान नंबर, गली, मंदिर या चौराहे के पास'
+                : 'House no., Near Mandir, Road, Shop name'
+            }
+            className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
+          />
         </div>
 
         <div>
@@ -1206,30 +1082,36 @@ export const CartCheckoutScreen: React.FC = () => {
           />
         </div>
 
-        {/* Required Share Live Location Button (Captures exact lat/lng for ₹10/km fee & Rider Maps) */}
+        {/* Required Detect Live Location Button (Captures exact lat/lng for ₹10/km fee & Rider Maps) */}
         <div className="pt-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isLocatingGps}
-              onClick={handleDetectGpsLocation}
+              disabled={isDetectingLocation}
+              onClick={() => void handleDetectGpsLocation()}
               className={`px-3.5 py-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-60 ${
                 customerGpsCoords
                   ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
                   : 'border-[#EA580C] bg-[#FFF7ED] hover:bg-orange-100 text-[#C2410C]'
               }`}
             >
-              {isLocatingGps ? (
+              {isDetectingLocation ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Crosshair className="w-3.5 h-3.5" />
               )}
               <span>
-                {isLocatingGps
-                  ? 'Sharing Live Location...'
+                {isDetectingLocation
+                  ? lang === 'hi'
+                    ? 'लोकेशन खोजी जा रही है...'
+                    : 'Detecting Live Location...'
                   : customerGpsCoords
-                  ? 'Live Location Shared ✓ (Update)'
-                  : 'Share Live Location *'}
+                  ? lang === 'hi'
+                    ? 'लाइव लोकेशन सेट ✓ (अपडेट करें)'
+                    : 'Live Location Detected ✓ (Refresh)'
+                  : lang === 'hi'
+                  ? 'लाइव लोकेशन खोजें *'
+                  : 'Detect Live Location *'}
               </span>
             </button>
 
@@ -1238,9 +1120,8 @@ export const CartCheckoutScreen: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setCustomerGpsCoords(null);
-                  setGpsAccuracyMeters(null);
                   setGpsStatusMsg('');
-                  setGpsErrorMsg('');
+                  setGpsLocalError('');
                 }}
                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1"
               >
@@ -1250,13 +1131,13 @@ export const CartCheckoutScreen: React.FC = () => {
             )}
           </div>
 
-          {deliveryQuote && (
+          {deliveryQuote && customerGpsCoords && (
             <div className="rounded-xl bg-[#F0FDF4] border border-green-200 px-3 py-2 text-[11px] font-medium text-[#15803D] space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    {deliveryQuote.distanceSource === 'gps' ? 'Live GPS Distance' : 'Village Distance'}:{' '}
+                    Live GPS Distance:{' '}
                     <strong>{deliveryQuote.distanceKm.toFixed(2)} km</strong> from {displayCafeName}
                   </span>
                 </span>
@@ -1266,42 +1147,32 @@ export const CartCheckoutScreen: React.FC = () => {
                     : `₹${deliveryQuote.deliveryFee}`}
                 </span>
               </div>
-              {deliveryQuote.distanceSource === 'gps' && customerGpsCoords && (
-                <div className="flex items-center justify-between gap-2 text-[10px] text-[#166534]/85 pt-0.5">
-                  <span className="font-mono">
-                    {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
-                    {gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''}
-                  </span>
-                  <a
-                    href={buildGoogleMapsUrl(customerGpsCoords.lat, customerGpsCoords.lng)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline font-semibold inline-flex items-center gap-0.5"
-                  >
-                    Verify Pin
-                    <ExternalLink className="w-2.5 h-2.5" />
-                  </a>
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-2 text-[10px] text-[#166534]/85 pt-0.5">
+                <span className="font-mono">
+                  {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
+                  {gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''}
+                </span>
+                <a
+                  href={buildGoogleMapsUrl(customerGpsCoords.lat, customerGpsCoords.lng)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold inline-flex items-center gap-0.5"
+                >
+                  Verify Pin
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              </div>
             </div>
           )}
 
-          {deliveryQuote?.distanceSource === 'gps' && deliveryQuote.distanceKm > 25 && (
-            <div className="rounded-xl bg-[#FFF7ED] border border-orange-200 px-3 py-2 text-[11px] text-[#9A3412]">
-              Your live GPS is <strong>{deliveryQuote.distanceKm.toFixed(1)} km</strong> away from{' '}
-              {displayCafeName}. If you are ordering for someone in a local village, tap{' '}
-              <strong>Clear GPS</strong> to calculate from the selected village instead.
-            </div>
-          )}
-
-          {gpsErrorMsg && (
+          {(gpsLocalError || gpsError) && (
             <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[11px] font-medium text-[#991B1B] flex items-start gap-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#DC2626]" />
-              <span>{gpsErrorMsg}</span>
+              <span>{gpsLocalError || gpsError}</span>
             </div>
           )}
 
-          {!gpsErrorMsg && gpsStatusMsg && (
+          {!(gpsLocalError || gpsError) && gpsStatusMsg && (
             <p className="text-[11px] text-[#15803D] font-medium">{gpsStatusMsg}</p>
           )}
         </div>
@@ -1337,7 +1208,7 @@ export const CartCheckoutScreen: React.FC = () => {
 
               <button
                 type="button"
-                disabled={isSavingAddress || !checkoutVillageId || cleanLandmark.length < 3}
+                disabled={isSavingAddress || !customerGpsCoords || cleanLandmark.length < 3}
                 onClick={() => void handleSaveCurrentAddress()}
                 className="px-3 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 disabled:opacity-45 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition"
               >
@@ -1394,7 +1265,7 @@ export const CartCheckoutScreen: React.FC = () => {
               {lang === 'hi' ? 'अभी डिलीवर करें' : 'Deliver Now'}
             </p>
             <p className="text-[11px] text-[#6B7280] mt-0.5">
-              {selectedVillageObj ? selectedVillageObj.etaRange : '20–25 mins'}
+              {activeCafeStore.etaMins || '20–25 mins'}
             </p>
           </button>
 

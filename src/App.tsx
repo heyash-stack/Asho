@@ -3,7 +3,6 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AppProvider, useApp } from './context/AppContext';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
-import { VillageSelectorModal } from './components/VillageSelectorModal';
 import { FloatingCartBar } from './components/FloatingCartBar';
 import { OrderTrackerModal } from './components/OrderTrackerModal';
 import { TwoStepVerificationModal } from './components/TwoStepVerificationModal';
@@ -94,7 +93,6 @@ const AppShell: React.FC = () => {
         <BottomNav />
 
         {/* Global Modals */}
-        <VillageSelectorModal />
         <OrderTrackerModal />
         <TwoStepVerificationModal />
 
