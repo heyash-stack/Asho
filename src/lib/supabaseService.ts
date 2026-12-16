@@ -1100,6 +1100,77 @@ export async function createVerifiedOrderInSupabase(params: {
   };
 }
 
+export interface DeliveryPartnerTodaySummary {
+  deliveriesCompleted: number;
+  deliveryFeeEarned: number;
+  codCashCollected: number;
+  codOrdersCount: number;
+}
+
+/**
+ * Queries Supabase `public.orders` for all orders delivered today by the logged-in
+ * delivery partner (or all delivered orders today when viewed by Admin without a partner ID).
+ */
+export async function fetchDeliveryPartnerTodaySummary(params: {
+  deliveryPartnerId?: string | null;
+}): Promise<{ ok: boolean; data: DeliveryPartnerTodaySummary; errorMessage?: string }> {
+  const empty: DeliveryPartnerTodaySummary = {
+    deliveriesCompleted: 0,
+    deliveryFeeEarned: 0,
+    codCashCollected: 0,
+    codOrdersCount: 0,
+  };
+  if (!supabase) return { ok: false, data: empty, errorMessage: 'Supabase is not connected.' };
+
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayIso = startOfToday.toISOString();
+
+  let query = supabase
+    .from('orders')
+    .select('id, delivery_fee, total, payment_mode, status, updated_at')
+    .eq('status', 'delivered')
+    .gte('updated_at', startOfTodayIso);
+
+  if (params.deliveryPartnerId) {
+    query = query.eq('delivery_partner_id', params.deliveryPartnerId);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    return { ok: false, data: empty, errorMessage: error?.message };
+  }
+
+  const rows = data as {
+    id: string;
+    delivery_fee?: number | null;
+    total?: number | null;
+    payment_mode?: string | null;
+  }[];
+
+  let deliveryFeeEarned = 0;
+  let codCashCollected = 0;
+  let codOrdersCount = 0;
+
+  for (const row of rows) {
+    deliveryFeeEarned += Math.max(0, Number(row.delivery_fee ?? 0));
+    if (row.payment_mode === 'cod') {
+      codCashCollected += Math.max(0, Number(row.total ?? 0));
+      codOrdersCount += 1;
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      deliveriesCompleted: rows.length,
+      deliveryFeeEarned,
+      codCashCollected,
+      codOrdersCount,
+    },
+  };
+}
+
 /**
  * Delivery Partner claims an `accepted` order as `picked_up` or marks it `delivered` / `cancelled`.
  */

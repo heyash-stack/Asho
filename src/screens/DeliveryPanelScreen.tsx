@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  Banknote,
   Bike,
+  CalendarDays,
   CheckCircle2,
   ExternalLink,
+  IndianRupee,
+  Loader2,
   LogOut,
   MapPin,
   MessageCircle,
@@ -22,6 +26,10 @@ import { Order } from '../types';
 import { sanitizePhone, sanitizeRating, sanitizeText } from '../utils/sanitize';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
+import {
+  DeliveryPartnerTodaySummary,
+  fetchDeliveryPartnerTodaySummary,
+} from '../lib/supabaseService';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -59,6 +67,14 @@ export const DeliveryPanelScreen: React.FC = () => {
   const [ratingError, setRatingError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [todaySummary, setTodaySummary] = useState<DeliveryPartnerTodaySummary>({
+    deliveriesCompleted: 0,
+    deliveryFeeEarned: 0,
+    codCashCollected: 0,
+    codOrdersCount: 0,
+  });
+  const [isLoadingSummary, setIsLoadingSummary] = useState<boolean>(true);
+
   const isAdmin =
     isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
 
@@ -73,6 +89,32 @@ export const DeliveryPanelScreen: React.FC = () => {
     }
     return null;
   }, [deliveryPartners, userProfile?.deliveryPartnerId, userProfile?.phone, authUser?.phone]);
+
+  const activePartnerId = partner?.id ?? userProfile?.deliveryPartnerId ?? null;
+
+  const loadTodaySummary = useCallback(async () => {
+    setIsLoadingSummary(true);
+    try {
+      const res = await fetchDeliveryPartnerTodaySummary({
+        deliveryPartnerId: activePartnerId,
+      });
+      if (res.ok) {
+        setTodaySummary(res.data);
+      }
+    } finally {
+      setIsLoadingSummary(false);
+    }
+  }, [activePartnerId]);
+
+  const deliveredCountTrigger = useMemo(
+    () => orders.filter((o) => o.status === 'delivered').length,
+    [orders]
+  );
+
+  useEffect(() => {
+    if (!activePartnerId && !isAdmin) return;
+    void loadTodaySummary();
+  }, [activePartnerId, isAdmin, deliveredCountTrigger, loadTodaySummary]);
 
   const myOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -129,6 +171,7 @@ export const DeliveryPanelScreen: React.FC = () => {
         nextStatus: ratingModal.nextStatus,
       });
       setRatingModal(null);
+      void loadTodaySummary();
     } finally {
       setIsSubmitting(false);
     }
@@ -205,7 +248,7 @@ export const DeliveryPanelScreen: React.FC = () => {
               type="button"
               onClick={async () => {
                 setIsRefreshing(true);
-                await refreshOrdersFromSupabase();
+                await Promise.all([refreshOrdersFromSupabase(), loadTodaySummary()]);
                 setIsRefreshing(false);
               }}
               className="px-3 py-1.5 rounded-full border border-[#E8ECF0] bg-white text-[12px] font-semibold text-[#111827] inline-flex items-center gap-1"
@@ -257,6 +300,83 @@ export const DeliveryPanelScreen: React.FC = () => {
       </header>
 
       <div className="p-4 lg:p-6 space-y-4">
+        {/* Today's Summary (Live Supabase Query for Delivered Orders Today) */}
+        <section className="card-surface rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-[#EA580C]" />
+              <h2 className="font-heading text-[15px] font-bold text-[#111827]">
+                Today&apos;s Summary
+              </h2>
+              <span className="text-[11px] font-medium text-[#6B7280]">
+                •{' '}
+                {new Date().toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {isLoadingSummary && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA580C]" />
+              )}
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F0FDF4] text-[#15803D] border border-green-200/70">
+                {activePartnerId ? 'My Deliveries Today' : 'All Riders Today'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Total Deliveries Completed */}
+            <div className="rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] p-3.5 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#6B7280]">Deliveries Completed</p>
+                <p className="font-heading text-[22px] font-extrabold text-[#111827] tabular-nums mt-0.5 leading-tight">
+                  {todaySummary.deliveriesCompleted}
+                </p>
+                <p className="text-[10px] text-[#6B7280] mt-1">Delivered orders today</p>
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-[#F0FDF4] text-[#15803D] border border-green-200/70 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+            </div>
+
+            {/* Total Delivery Fee Earned */}
+            <div className="rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] p-3.5 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#6B7280]">Delivery Fee Earned</p>
+                <p className="font-heading text-[22px] font-extrabold text-[#15803D] tabular-nums mt-0.5 leading-tight">
+                  ₹{todaySummary.deliveryFeeEarned}
+                </p>
+                <p className="text-[10px] text-[#6B7280] mt-1">Today&apos;s delivery earnings</p>
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-[#FFF7ED] text-[#EA580C] border border-orange-200/70 flex items-center justify-center shrink-0">
+                <IndianRupee className="w-4 h-4" />
+              </div>
+            </div>
+
+            {/* Total COD Cash Collected (Cash-in-Hand to Settle with Admin) */}
+            <div className="rounded-xl bg-[#FFF7ED]/60 border border-orange-200/80 p-3.5 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-[#9A3412]">COD Cash Collected</p>
+                <p className="font-heading text-[22px] font-extrabold text-[#111827] tabular-nums mt-0.5 leading-tight">
+                  ₹{todaySummary.codCashCollected}
+                </p>
+                <p className="text-[10px] font-medium text-[#9A3412]/90 mt-1">
+                  Cash-in-hand to settle with Admin
+                  {todaySummary.codOrdersCount > 0
+                    ? ` (${todaySummary.codOrdersCount} COD)`
+                    : ''}
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-white text-[#EA580C] border border-orange-200 flex items-center justify-center shrink-0">
+                <Banknote className="w-4 h-4" />
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* Cafe Pickup Navigation Card (Google Maps Link for Riders) */}
         <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
