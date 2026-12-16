@@ -156,6 +156,7 @@ interface AppContextValue {
   decrementCart: (productId: string) => void;
   getItemQty: (productId: string) => number;
   clearCart: () => void;
+  reorderFromOrder: (order: Order) => Promise<boolean>;
   cartCount: number;
   cartSubtotal: number;
   deliveryFee: number | null;
@@ -845,6 +846,120 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cart.find((c) => c.productId === productId)?.quantity ?? 0;
 
   const clearCart = () => setCart([]);
+
+  const reorderFromOrder = async (order: Order): Promise<boolean> => {
+    const targetStore = storeLookup[order.storeId] ?? activeCafeStore;
+    if (targetStore && !targetStore.isOpen) {
+      showToast(
+        lang === 'hi'
+          ? `${targetStore.name.hi} अभी बंद है — खुलने पर दोबारा ऑर्डर करें।`
+          : `${targetStore.name.en} is currently closed. Please try again when open.`
+      );
+      return false;
+    }
+
+    if (!order.items || order.items.length === 0) {
+      showToast(lang === 'hi' ? 'इस ऑर्डर में कोई आइटम नहीं मिला।' : 'No items found in this order.');
+      return false;
+    }
+
+    // Check live stock directly against Supabase `menu_items` (fallback to `products`), then hydrated catalog
+    let liveStockMap: Map<string, boolean> | null = null;
+    if (supabase) {
+      const ids = Array.from(new Set(order.items.map((it) => it.productId)));
+      let { data, error } = await supabase
+        .from('menu_items')
+        .select('id, in_stock')
+        .in('id', ids);
+      if ((error || !data || data.length === 0) && ids.length > 0) {
+        const legacy = await supabase
+          .from('products')
+          .select('id, in_stock')
+          .in('id', ids);
+        if (!legacy.error && legacy.data && legacy.data.length > 0) {
+          data = legacy.data;
+          error = null;
+        }
+      }
+      if (!error && data) {
+        liveStockMap = new Map(
+          (data as { id: string; in_stock: boolean }[]).map((row) => [row.id, row.in_stock !== false])
+        );
+      }
+    }
+
+    const availableToAdd: CartItem[] = [];
+    const unavailableNames: string[] = [];
+
+    for (const item of order.items) {
+      const catalogProduct = products.find((p) => p.id === item.productId);
+      const isAvailable = liveStockMap
+        ? Boolean(catalogProduct && liveStockMap.get(item.productId) === true)
+        : Boolean(catalogProduct && catalogProduct.inStock !== false);
+
+      if (isAvailable) {
+        const qty = Math.min(50, Math.max(1, Math.round(item.quantity)));
+        const existingIdx = availableToAdd.findIndex((c) => c.productId === item.productId);
+        if (existingIdx >= 0) {
+          availableToAdd[existingIdx] = {
+            ...availableToAdd[existingIdx],
+            quantity: Math.min(50, availableToAdd[existingIdx].quantity + qty),
+          };
+        } else {
+          availableToAdd.push({ productId: item.productId, quantity: qty });
+        }
+      } else {
+        unavailableNames.push(item.name[lang] || item.name.en);
+      }
+    }
+
+    if (availableToAdd.length === 0) {
+      showToast(
+        lang === 'hi'
+          ? 'इस ऑर्डर के आइटम अभी मेन्यू में उपलब्ध नहीं हैं।'
+          : 'None of the items from this order are currently available on the cafe menu.'
+      );
+      return false;
+    }
+
+    if (storeLookup[order.storeId]) {
+      selectCafeStore(storeLookup[order.storeId].id);
+    }
+
+    setCart((prev) => {
+      const next = [...prev];
+      for (const item of availableToAdd) {
+        const idx = next.findIndex((c) => c.productId === item.productId);
+        if (idx >= 0) {
+          next[idx] = {
+            ...next[idx],
+            quantity: Math.min(50, next[idx].quantity + item.quantity),
+          };
+        } else {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+
+    const totalAddedQty = availableToAdd.reduce((sum, i) => sum + i.quantity, 0);
+    if (unavailableNames.length > 0) {
+      showToast(
+        lang === 'hi'
+          ? `${totalAddedQty} आइटम कार्ट में जोड़े गए। उपलब्ध नहीं: ${unavailableNames.join(', ')}`
+          : `Added ${totalAddedQty} item(s) to cart. Unavailable: ${unavailableNames.join(', ')}`
+      );
+    } else {
+      showToast(
+        lang === 'hi'
+          ? `${totalAddedQty} आइटम कार्ट में जोड़े गए!`
+          : `Added ${totalAddedQty} item(s) to cart!`
+      );
+    }
+
+    navigate('/cart');
+    return true;
+  };
 
   const { cartCount, cartSubtotal } = useMemo(() => {
     let count = 0;
@@ -1981,6 +2096,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         decrementCart,
         getItemQty,
         clearCart,
+        reorderFromOrder,
         cartCount,
         cartSubtotal,
         deliveryFee,

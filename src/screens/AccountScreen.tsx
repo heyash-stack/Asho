@@ -4,10 +4,12 @@ import {
   Bike,
   ChevronRight,
   Coffee,
+  Loader2,
   LogOut,
   MapPin,
   Package,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Star,
   UserPlus,
@@ -36,6 +38,7 @@ export const AccountScreen: React.FC = () => {
     refreshOrdersFromSupabase,
     setActiveTrackerOrderId,
     rateDeliveryBoy,
+    reorderFromOrder,
     authUser,
     isAuthLoading,
     userProfile,
@@ -46,8 +49,18 @@ export const AccountScreen: React.FC = () => {
   } = useApp();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
   const [starDrafts, setStarDrafts] = useState<Record<string, number>>({});
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
+
+  const handleReorder = async (order: (typeof orders)[number]) => {
+    setReorderingOrderId(order.id);
+    try {
+      await reorderFromOrder(order);
+    } finally {
+      setReorderingOrderId(null);
+    }
+  };
 
   return (
     <div className="px-4 pt-4 pb-28 space-y-5">
@@ -226,6 +239,30 @@ export const AccountScreen: React.FC = () => {
                         {order.deliveryBoyRating} / 5
                       </span>
                     </div>
+                  )}
+
+                  {order.status === 'delivered' && order.items.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={reorderingOrderId === order.id}
+                      onClick={() => void handleReorder(order)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                    >
+                      {reorderingOrderId === order.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {reorderingOrderId === order.id
+                          ? lang === 'hi'
+                            ? 'मेन्यू चेक हो रहा है...'
+                            : 'Checking menu...'
+                          : lang === 'hi'
+                          ? 'दोबारा ऑर्डर करें (Reorder)'
+                          : 'Reorder'}
+                      </span>
+                    </button>
                   )}
                 </div>
               );
