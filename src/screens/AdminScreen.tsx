@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
-import { uploadMenuImage } from '../lib/supabaseService';
+import { isChahaChillumCafe, uploadMenuImage } from '../lib/supabaseService';
 import { CustomOrderStatus, OrderStatus, Product, PromoDiscountType, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
@@ -99,6 +99,7 @@ export const AdminScreen: React.FC = () => {
     setActiveTrackerOrderId,
     toggleStoreOpen,
     saveStore,
+    removeCafe,
     saveProduct,
     deleteProduct,
     toggleProductStock,
@@ -146,6 +147,8 @@ export const AdminScreen: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [storeFormOpen, setStoreFormOpen] = useState(false);
+  const [cafeToRemove, setCafeToRemove] = useState<Store | null>(null);
+  const [isRemovingCafe, setIsRemovingCafe] = useState(false);
   const [storeDraft, setStoreDraft] = useState({
     id: '',
     name: '',
@@ -1486,53 +1489,78 @@ export const AdminScreen: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {stores.map((st) => (
-                  <div
-                    key={st.id}
-                    className="card-surface rounded-2xl p-4 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-heading text-[14px] font-bold text-[#111827] truncate">
-                        {st.name.en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : st.name.en}
-                      </p>
-                      <p className="text-[12px] text-[#6B7280] truncate">
-                        {st.ownerEmail || 'Owner via Supabase Auth'}
-                      </p>
-                      <p className="text-[11px] text-[#6B7280] truncate">{st.address.en}</p>
+                {stores.map((st) => {
+                  const displayName =
+                    st.name.en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : st.name.en;
+                  const isDefaultChaha = isChahaChillumCafe(st);
+                  return (
+                    <div
+                      key={st.id}
+                      className="card-surface rounded-2xl p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-heading text-[14px] font-bold text-[#111827] truncate">
+                            {displayName}
+                          </p>
+                          {isDefaultChaha && (
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] border border-orange-200">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[12px] text-[#6B7280] truncate">
+                          {st.ownerEmail || 'Owner via Supabase Auth'}
+                        </p>
+                        <p className="text-[11px] text-[#6B7280] truncate">
+                          {st.area ? `${st.area} • ` : ''}
+                          {st.address.en}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void toggleStoreOpen(st.id)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                            st.isOpen
+                              ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
+                              : 'bg-[#FEF2F2] text-[#991B1B] border-red-200'
+                          }`}
+                        >
+                          {st.isOpen ? 'Open' : 'Closed'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStoreDraft({
+                              id: st.id,
+                              name: displayName,
+                              ownerName: st.ownerName,
+                              ownerEmail: st.ownerEmail || '',
+                              phone: st.phone,
+                              address: st.address.en,
+                              isOpen: st.isOpen,
+                            });
+                            setStoreFormOpen(true);
+                          }}
+                          aria-label={`Edit ${displayName}`}
+                          className="w-8 h-8 rounded-lg border border-[#E8ECF0] hover:bg-[#F5F7FA] flex items-center justify-center text-[#111827]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCafeToRemove(st)}
+                          aria-label={`Remove ${displayName}`}
+                          title="Remove / Delete Cafe"
+                          className="w-8 h-8 rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-red-100 flex items-center justify-center text-[#DC2626] transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void toggleStoreOpen(st.id)}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-                          st.isOpen
-                            ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
-                            : 'bg-[#FEF2F2] text-[#991B1B] border-red-200'
-                        }`}
-                      >
-                        {st.isOpen ? 'Open' : 'Closed'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStoreDraft({
-                            id: st.id,
-                            name: st.name.en,
-                            ownerName: st.ownerName,
-                            ownerEmail: st.ownerEmail || '',
-                            phone: st.phone,
-                            address: st.address.en,
-                            isOpen: st.isOpen,
-                          });
-                          setStoreFormOpen(true);
-                        }}
-                        className="w-8 h-8 rounded-lg border border-[#E8ECF0] flex items-center justify-center text-[#111827]"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -2258,6 +2286,80 @@ export const AdminScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Confirm Remove / Delete Cafe Modal */}
+      {cafeToRemove && (
+        <div className="fixed inset-0 z-50 bg-[#111827]/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-[400px] bg-white rounded-2xl shadow-xl border border-[#E8ECF0] p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-heading text-[16px] font-bold text-[#111827]">
+                    Remove Cafe?
+                  </h3>
+                  <p className="text-[12px] text-[#6B7280]">
+                    {cafeToRemove.name.en === 'Asho Town Cafe'
+                      ? 'ChahaChillum Cafe'
+                      : cafeToRemove.name.en}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isRemovingCafe && setCafeToRemove(null)}
+                aria-label="Close"
+                className="w-8 h-8 rounded-full bg-[#F5F7FA] hover:bg-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[13px] text-[#374151] leading-relaxed">
+              This will delete or deactivate{' '}
+              <strong>
+                {cafeToRemove.name.en === 'Asho Town Cafe'
+                  ? 'ChahaChillum Cafe'
+                  : cafeToRemove.name.en}
+              </strong>{' '}
+              in Supabase so it immediately disappears from the customer Home screen and active cafe
+              switcher.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isRemovingCafe}
+                onClick={() => setCafeToRemove(null)}
+                className="py-2.5 px-3 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#111827] text-[13px] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isRemovingCafe}
+                onClick={async () => {
+                  setIsRemovingCafe(true);
+                  try {
+                    const res = await removeCafe(cafeToRemove.id);
+                    if (res.ok) {
+                      setCafeToRemove(null);
+                    }
+                  } finally {
+                    setIsRemovingCafe(false);
+                  }
+                }}
+                className="py-2.5 px-3 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                {isRemovingCafe && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Remove Cafe</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <NewOrderAlertModal
         order={latestIncomingOrder}

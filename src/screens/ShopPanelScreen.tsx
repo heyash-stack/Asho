@@ -23,8 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
-import { uploadMenuImage } from '../lib/supabaseService';
+import { CAFE_MENU_CATEGORIES, DEFAULT_CAFE_STORE_ID } from '../data/cafeCatalog';
+import { isChahaChillumCafe, uploadMenuImage } from '../lib/supabaseService';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
@@ -32,6 +32,7 @@ import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import { formatScheduledFor } from '../utils/schedule';
 import {
+  sanitizePhone,
   sanitizePrice,
   sanitizeText,
   validateMenuImageFile,
@@ -110,25 +111,59 @@ export const ShopPanelScreen: React.FC = () => {
   const isAdmin =
     isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
 
-  // Authoritative store binding from `public.profiles.store_id` (admins can switch stores)
+  // Authoritative store binding from `public.profiles.store_id` (or owner email/phone match; admins default to ChahaChillum Cafe)
   const activeStore = useMemo(() => {
+    const matchByStoreId = (targetId: string) =>
+      stores.find(
+        (s) =>
+          s.id === targetId ||
+          s.cafeId === targetId ||
+          (targetId === DEFAULT_CAFE_STORE_ID && isChahaChillumCafe(s))
+      ) ?? null;
+
     if (isAdmin) {
-      if (selectedStoreId) return stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null;
+      if (selectedStoreId) return matchByStoreId(selectedStoreId) ?? stores[0] ?? null;
+      const defaultChaha = stores.find(isChahaChillumCafe);
+      if (defaultChaha) return defaultChaha;
       if (userProfile?.storeId) {
-        return stores.find((s) => s.id === userProfile.storeId) ?? stores[0] ?? null;
+        return matchByStoreId(userProfile.storeId) ?? stores[0] ?? null;
       }
       return stores[0] ?? null;
     }
+
     if (userProfile?.storeId) {
-      return stores.find((s) => s.id === userProfile.storeId) ?? null;
+      const direct = matchByStoreId(userProfile.storeId);
+      if (direct) return direct;
     }
+
+    // Fallback lookup by authenticated owner's email or 10-digit phone in `public.cafes` / `public.stores`
+    const ownerEmail = authUser?.email?.trim().toLowerCase();
+    if (ownerEmail) {
+      const byEmail = stores.find((s) => s.ownerEmail?.trim().toLowerCase() === ownerEmail);
+      if (byEmail) return byEmail;
+    }
+    const ownerPhone = sanitizePhone(userProfile?.phone || authUser?.phone || '');
+    if (ownerPhone.length === 10) {
+      const byPhone = stores.find((s) => sanitizePhone(s.phone) === ownerPhone);
+      if (byPhone) return byPhone;
+    }
+
     return null;
-  }, [isAdmin, selectedStoreId, stores, userProfile?.storeId]);
+  }, [isAdmin, selectedStoreId, stores, userProfile?.storeId, userProfile?.phone, authUser?.email, authUser?.phone]);
+
+  const belongsToActiveStore = (itemStoreId?: string | null) => {
+    if (!activeStore) return false;
+    if (!itemStoreId) return true;
+    if (itemStoreId === activeStore.id) return true;
+    if (activeStore.cafeId && itemStoreId === activeStore.cafeId) return true;
+    if (isChahaChillumCafe(activeStore) && itemStoreId === DEFAULT_CAFE_STORE_ID) return true;
+    return false;
+  };
 
   const storeOrders = useMemo(() => {
     if (!activeStore) return [];
     return orders.filter((o) => {
-      if (o.storeId && o.storeId !== activeStore.id && stores.length > 1) return false;
+      if (stores.length > 1 && !belongsToActiveStore(o.storeId)) return false;
       if (statusFilter === 'active') return o.status !== 'delivered' && o.status !== 'cancelled';
       if (statusFilter === 'all') return true;
       return o.status === statusFilter;
@@ -137,7 +172,7 @@ export const ShopPanelScreen: React.FC = () => {
 
   const storeProducts = useMemo(() => {
     if (!activeStore) return [];
-    return products.filter((p) => p.storeId === activeStore.id || stores.length === 1);
+    return products.filter((p) => stores.length === 1 || belongsToActiveStore(p.storeId));
   }, [products, activeStore, stores.length]);
 
   const handleLogout = () => {
@@ -299,7 +334,7 @@ export const ShopPanelScreen: React.FC = () => {
 
   const popupOrder =
     latestIncomingOrder &&
-    (latestIncomingOrder.storeId === activeStore.id || stores.length === 1)
+    (belongsToActiveStore(latestIncomingOrder.storeId) || stores.length === 1)
       ? latestIncomingOrder
       : null;
 
@@ -310,7 +345,7 @@ export const ShopPanelScreen: React.FC = () => {
   const pendingStoreOrders = orders.filter(
     (o) =>
       o.status === 'pending' &&
-      (!o.storeId || o.storeId === activeStore.id || stores.length <= 1)
+      (belongsToActiveStore(o.storeId) || stores.length <= 1)
   );
 
   // ==================== RESPONSIVE SHOPKEEPER WORKSPACE ====================
@@ -343,7 +378,7 @@ export const ShopPanelScreen: React.FC = () => {
               >
                 {stores.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name.en}
+                    {s.name.en === 'Asho Town Cafe' ? 'ChahaChillum Cafe' : s.name.en}
                   </option>
                 ))}
               </select>

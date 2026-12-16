@@ -389,7 +389,23 @@ export const HomeScreen: React.FC = () => {
           </div>
         )}
 
-        {/* Realistic Restaurant-Style Featured Cafe Card */}
+        {/* Realistic Restaurant-Style Featured Cafe Card (Strictly from live Supabase cafes) */}
+        {stores.length === 0 ? (
+          <div className="card-surface rounded-2xl p-8 text-center text-[13px] text-[#6B7280] flex items-center justify-center gap-2">
+            {isLoadingCatalog ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-[#EA580C]" />
+                <span>{lang === 'hi' ? 'कैफ़े लोड हो रहे हैं...' : 'Loading live cafes...'}</span>
+              </>
+            ) : (
+              <span>
+                {lang === 'hi'
+                  ? 'अभी कोई सक्रिय कैफ़े उपलब्ध नहीं है।'
+                  : 'No active cafes available right now.'}
+              </span>
+            )}
+          </div>
+        ) : (
         <div className="card-surface rounded-2xl overflow-hidden">
         <Link to="/menu" className="block relative h-36 bg-[#291C15] overflow-hidden group">
           <svg
@@ -501,9 +517,10 @@ export const HomeScreen: React.FC = () => {
           </div>
         </div>
         </div>
+        )}
       </section>
 
-      {!activeCafeStore.isOpen && (
+      {stores.length > 0 && !activeCafeStore.isOpen && (
         <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-[12px] font-medium text-[#991B1B]">
           {lang === 'hi'
             ? `${displayCafeName} अभी बंद है। खुलने पर आप तुरंत ऑर्डर कर पाएंगे।`
@@ -512,6 +529,7 @@ export const HomeScreen: React.FC = () => {
       )}
 
       {/* Swiggy / Zomato Style Cafe Menu List */}
+      {stores.length > 0 && (
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-heading text-[16px] font-bold text-[#111827]">
@@ -559,6 +577,7 @@ export const HomeScreen: React.FC = () => {
           )}
         </div>
       </section>
+      )}
       <KuchBhiMangwaoModal
         isOpen={isCustomOrderOpen}
         onClose={() => setIsCustomOrderOpen(false)}

@@ -63,6 +63,7 @@ import {
   mapDbCustomOrderRow,
   mapDbOrderRow,
   normalizeOrderStatus,
+  removeCafeInSupabase,
   reviewPartnerRegistrationInSupabase,
   saveUserAddressInSupabase,
   setCustomerDefaulterInSupabase,
@@ -252,6 +253,7 @@ interface AppContextValue {
   // Store & Menu Management (/shop & /admin)
   toggleStoreOpen: (storeId: string) => Promise<void>;
   saveStore: (store: Store) => Promise<void>;
+  removeCafe: (storeId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
   saveProduct: (product: Product) => Promise<{ ok: boolean; errorMessage?: string }>;
   deleteProduct: (productId: string) => Promise<{ ok: boolean }>;
   toggleProductStock: (productId: string) => Promise<{ ok: boolean }>;
@@ -1916,14 +1918,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('Supabase is not connected.');
       return;
     }
-    const target = stores.find((s) => s.id === storeId);
+    const target = stores.find((s) => s.id === storeId || s.cafeId === storeId);
     const nextOpen = target ? !target.isOpen : true;
-    const res = await toggleStoreOpenInSupabase(storeId, nextOpen);
+    const res = await toggleStoreOpenInSupabase(target?.id ?? storeId, nextOpen, target?.cafeId);
     if (!res.ok) {
       showToast(res.errorMessage || 'Failed to update store open status.');
       return;
     }
-    setStores((prev) => prev.map((s) => (s.id === storeId ? { ...s, isOpen: nextOpen } : s)));
+    setStores((prev) =>
+      prev.map((s) =>
+        s.id === storeId || s.cafeId === storeId ? { ...s, isOpen: nextOpen } : s
+      )
+    );
     showToast(nextOpen ? 'Store is now OPEN 🟢' : 'Store is now CLOSED 🔴');
   };
 
@@ -1942,6 +1948,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return exists ? prev.map((s) => (s.id === store.id ? store : s)) : [...prev, store];
     });
     showToast(`${store.name.en} saved!`);
+  };
+
+  const removeCafe = async (
+    storeId: string
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+    const target = stores.find((s) => s.id === storeId || s.cafeId === storeId);
+    if (!target) {
+      return { ok: false, errorMessage: 'Cafe not found.' };
+    }
+
+    const res = await removeCafeInSupabase(target);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to remove cafe.');
+      return res;
+    }
+
+    setStores((prev) => {
+      const remaining = prev.filter(
+        (s) => s.id !== target.id && (!target.cafeId || s.cafeId !== target.cafeId)
+      );
+      if (selectedCafeStoreId === target.id || selectedCafeStoreId === target.cafeId) {
+        const nextDefault = remaining.find(isChahaChillumCafe) ?? remaining[0];
+        if (nextDefault) setSelectedCafeStoreId(nextDefault.id);
+      }
+      return remaining;
+    });
+
+    showToast(`${target.name.en} removed from active cafes.`);
+    return { ok: true };
   };
 
   const saveProduct = async (
@@ -2428,6 +2468,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshAdminData,
         toggleStoreOpen,
         saveStore,
+        removeCafe,
         saveProduct,
         deleteProduct,
         toggleProductStock,

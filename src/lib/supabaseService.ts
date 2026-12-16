@@ -55,6 +55,7 @@ interface DbStoreRow {
   latitude?: number | null;
   longitude?: number | null;
   is_open: boolean;
+  is_active?: boolean | null;
   verified: boolean;
   badge_en: string | null;
   badge_hi: string | null;
@@ -784,9 +785,7 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
     fetchActiveCafesFromSupabase(),
     supabase
       .from('stores')
-      .select(
-        'id, category, name_en, name_hi, owner_name, owner_email, address_en, address_hi, phone, whatsapp, rating, reviews_count, eta_mins, distance_by_village, is_open, verified, badge_en, badge_hi'
-      )
+      .select('*')
       .order('created_at', { ascending: true }),
     supabase.from('menu_items').select('*').order('created_at', { ascending: true }),
     supabase
@@ -847,14 +846,16 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   }
 
   const mappedLegacyStores =
-    !storeRes.error && storeRes.data && storeRes.data.length > 0
-      ? (storeRes.data as DbStoreRow[]).map(mapStoreRow)
+    !storeRes.error && storeRes.data
+      ? (storeRes.data as DbStoreRow[])
+          .filter((r) => r.is_active !== false)
+          .map(mapStoreRow)
       : null;
 
   // Prefer live active rows from `public.cafes` (ordered by `created_at` ascending),
-  // preserving `ChahaChillum Cafe` if it resides in `public.stores` and hasn't been inserted into `public.cafes` yet.
+  // preserving active `ChahaChillum Cafe` if it resides in `public.stores` and hasn't been inserted into `public.cafes` yet.
   let resolvedCafes: Store[] | null = null;
-  if (cafesFromTable && cafesFromTable.length > 0) {
+  if (cafesFromTable !== null) {
     const enriched = cafesFromTable.map((cafe) => {
       const storeMatch = mappedLegacyStores?.find(
         (st) =>
@@ -1468,38 +1469,153 @@ export async function setCustomerDefaulterInSupabase(
 export async function upsertStoreInSupabase(
   store: Store
 ): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!supabase) return { ok: false };
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+  const cleanNameEn = sanitizeText(store.name.en, 80);
+  const cleanNameHi = sanitizeText(store.name.hi, 80);
+  const cleanOwner = sanitizeText(store.ownerName, 80);
+  const cleanOwnerEmail = store.ownerEmail ? sanitizeText(store.ownerEmail, 120) : null;
+  const cleanAddrEn = sanitizeText(store.address.en, 160);
+  const cleanAddrHi = sanitizeText(store.address.hi, 160);
+  const cleanPhone = sanitizePhone(store.phone);
+  const cleanWhatsapp = store.whatsapp.replace(/\D/g, '').slice(0, 15);
+  const cleanEta = sanitizeText(store.etaMins, 30);
+
   const { error } = await supabase.from('stores').upsert(
     {
       id: store.id,
       category: store.category || 'cafe',
-      name_en: sanitizeText(store.name.en, 80),
-      name_hi: sanitizeText(store.name.hi, 80),
-      owner_name: sanitizeText(store.ownerName, 80),
-      owner_email: store.ownerEmail ? sanitizeText(store.ownerEmail, 120) : null,
-      address_en: sanitizeText(store.address.en, 160),
-      address_hi: sanitizeText(store.address.hi, 160),
-      phone: sanitizePhone(store.phone),
-      whatsapp: store.whatsapp.replace(/\D/g, '').slice(0, 15),
+      name_en: cleanNameEn,
+      name_hi: cleanNameHi,
+      owner_name: cleanOwner,
+      owner_email: cleanOwnerEmail,
+      address_en: cleanAddrEn,
+      address_hi: cleanAddrHi,
+      phone: cleanPhone,
+      whatsapp: cleanWhatsapp,
       rating: store.rating,
       reviews_count: store.reviewsCount,
-      eta_mins: sanitizeText(store.etaMins, 30),
+      eta_mins: cleanEta,
       distance_by_village: store.distanceByVillage,
       is_open: store.isOpen,
       verified: store.verified,
     },
     { onConflict: 'id' }
   );
+
+  // Also keep `public.cafes` in sync (non-fatal if table/columns differ)
+  if (!error) {
+    const cafePayload = {
+      store_id: store.id,
+      name: cleanNameEn,
+      name_en: cleanNameEn,
+      name_hi: cleanNameHi,
+      area: store.area || extractShortArea(null, cleanAddrEn),
+      address: cleanAddrEn,
+      owner_name: cleanOwner,
+      owner_email: cleanOwnerEmail,
+      phone: cleanPhone,
+      whatsapp: cleanWhatsapp,
+      rating: store.rating,
+      eta_mins: cleanEta,
+      is_open: store.isOpen,
+      is_active: true,
+      updated_at: new Date().toISOString(),
+    };
+
+    const existingCafe = await supabase
+      .from('cafes')
+      .select('id')
+      .or(store.cafeId ? `id.eq.${store.cafeId},store_id.eq.${store.id}` : `store_id.eq.${store.id}`)
+      .maybeSingle();
+
+    if (!existingCafe.error && existingCafe.data) {
+      await supabase
+        .from('cafes')
+        .update(cafePayload)
+        .eq('id', (existingCafe.data as { id: string }).id);
+    } else if (!existingCafe.error) {
+      await supabase.from('cafes').insert(cafePayload);
+    }
+  }
+
   return { ok: !error, errorMessage: error?.message };
 }
 
 export async function toggleStoreOpenInSupabase(
   storeId: string,
-  isOpen: boolean
+  isOpen: boolean,
+  cafeId?: string
 ): Promise<{ ok: boolean; errorMessage?: string }> {
-  if (!supabase) return { ok: false };
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
   const { error } = await supabase.from('stores').update({ is_open: isOpen }).eq('id', storeId);
+
+  // Keep `public.cafes.is_open` synchronized too
+  if (cafeId) {
+    await supabase.from('cafes').update({ is_open: isOpen }).eq('id', cafeId);
+  } else {
+    await supabase.from('cafes').update({ is_open: isOpen }).eq('store_id', storeId);
+  }
+
   return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Admin-only: Removes or deactivates a cafe across `public.cafes` and `public.stores`
+ * so it immediately disappears from the Home screen and active cafe lists.
+ */
+export async function removeCafeInSupabase(
+  store: Pick<Store, 'id' | 'cafeId' | 'name'>
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const targetCafeId = store.cafeId || store.id;
+  const targetStoreId = store.id;
+
+  // 1. Prefer server-side SECURITY DEFINER RPC (handles FK orders cleanly + unlinks profiles)
+  const rpcRes = await supabase.rpc('admin_remove_cafe', {
+    p_cafe_id: targetCafeId,
+    p_store_id: targetStoreId,
+  });
+
+  if (!rpcRes.error) {
+    return { ok: true };
+  }
+
+  // 2. Fallback to direct RLS-authorized delete/deactivate on `public.cafes` & `public.stores`
+  let anySuccess = false;
+  let lastError: string | undefined = rpcRes.error.message;
+
+  const cafeDel = await supabase.from('cafes').delete().eq('id', targetCafeId);
+  if (!cafeDel.error) {
+    anySuccess = true;
+  } else {
+    const cafeDeact = await supabase
+      .from('cafes')
+      .update({ is_active: false, is_open: false })
+      .eq('id', targetCafeId);
+    if (!cafeDeact.error) {
+      anySuccess = true;
+    } else {
+      lastError = cafeDeact.error.message;
+    }
+  }
+
+  const storeDel = await supabase.from('stores').delete().eq('id', targetStoreId);
+  if (!storeDel.error) {
+    anySuccess = true;
+  } else {
+    const storeDeact = await supabase
+      .from('stores')
+      .update({ is_active: false, is_open: false })
+      .eq('id', targetStoreId);
+    if (!storeDeact.error) {
+      anySuccess = true;
+    } else if (!anySuccess) {
+      lastError = storeDeact.error.message;
+    }
+  }
+
+  return anySuccess ? { ok: true } : { ok: false, errorMessage: lastError };
 }
 
 export async function upsertProductInSupabase(
