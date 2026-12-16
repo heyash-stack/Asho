@@ -19,6 +19,9 @@ import {
   PaymentMode,
   PaymentStatus,
   Product,
+  PromoCode,
+  PromoDiscountType,
+  PromoValidationResult,
   SecurityState,
   Store,
   TwoStepChallenge,
@@ -40,11 +43,13 @@ import {
   adminUpdateUserControlsInSupabase,
   checkCustomerDefaulterInSupabase,
   createCustomOrderInSupabase,
+  createPromoCodeInSupabase,
   createVerifiedOrderInSupabase,
   DbCustomOrderRow,
   DbOrderRow,
   deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
+  deletePromoCodeInSupabase,
   deleteUserAddressInSupabase,
   deliveryPartnerUpdateOrderInSupabase,
   fetchCafeMvpData,
@@ -52,6 +57,7 @@ import {
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
+  fetchPromoCodesFromSupabase,
   fetchUserAddressesFromSupabase,
   isChahaChillumCafe,
   mapDbCustomOrderRow,
@@ -65,6 +71,7 @@ import {
   submitDeliveryBoyRatingInSupabase,
   submitPartnerRegistrationInSupabase,
   toggleProductStockInSupabase,
+  togglePromoCodeActiveInSupabase,
   toggleStoreOpenInSupabase,
   updateAppSettingsInSupabase,
   updateCustomOrderInSupabase,
@@ -72,6 +79,7 @@ import {
   upsertDeliveryPartnerInSupabase,
   upsertProductInSupabase,
   upsertStoreInSupabase,
+  validatePromoCodeInSupabase,
 } from '../lib/supabaseService';
 import {
   CAFE_FIXED_COORDS,
@@ -100,6 +108,7 @@ interface CheckoutPayload {
   customerLng?: number | null;
   distanceKm?: number | null;
   freeDeliveryApplied?: boolean;
+  promoCode?: string | null;
 }
 
 export interface DeliveryQuote {
@@ -294,6 +303,27 @@ interface AppContextValue {
   ) => Promise<{ ok: boolean; errorMessage?: string }>;
   refreshCustomOrdersFromSupabase: () => Promise<void>;
 
+  // Promo Codes (`public.promo_codes`)
+  promoCodes: PromoCode[];
+  createPromoCode: (params: {
+    code: string;
+    discountType: PromoDiscountType;
+    discountValue: number;
+    minOrderValue: number;
+    maxUses: number | null;
+    isActive: boolean;
+    firstOrderOnly: boolean;
+  }) => Promise<{ ok: boolean; data?: PromoCode; errorMessage?: string }>;
+  togglePromoCode: (code: string) => Promise<{ ok: boolean; errorMessage?: string }>;
+  deletePromoCode: (code: string) => Promise<{ ok: boolean; errorMessage?: string }>;
+  validatePromoCode: (params: {
+    code: string;
+    subtotal: number;
+    deliveryFee: number;
+    customerPhone?: string;
+  }) => Promise<PromoValidationResult>;
+  refreshPromoCodesFromSupabase: () => Promise<void>;
+
   // 2-Step Verification & Supabase Auth + DB RBAC
   authUser: User | null;
   isAuthLoading: boolean;
@@ -384,6 +414,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [userAddresses, setUserAddresses] = useState<UserAddress[]>([]);
   const [isLoadingAddresses, setIsLoadingAddresses] = useState<boolean>(false);
   const [customOrders, setCustomOrders] = useState<CustomOrder[]>([]);
+  const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -627,6 +658,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void fetchCustomOrdersFromSupabase().then((list) => {
       if (!cancelled) setCustomOrders(list);
     });
+    void fetchPromoCodesFromSupabase().then((list) => {
+      if (!cancelled) setPromoCodes(list);
+    });
     return () => {
       cancelled = true;
     };
@@ -657,12 +691,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await Promise.all([
       hydrateFromSupabase(),
       fetchCustomOrdersFromSupabase().then((list) => setCustomOrders(list)),
+      fetchPromoCodesFromSupabase().then((list) => setPromoCodes(list)),
     ]);
   }, [hydrateFromSupabase]);
 
   const refreshCustomOrdersFromSupabase = useCallback(async () => {
     const list = await fetchCustomOrdersFromSupabase();
     setCustomOrders(list);
+  }, []);
+
+  const refreshPromoCodesFromSupabase = useCallback(async () => {
+    const list = await fetchPromoCodesFromSupabase();
+    setPromoCodes(list);
   }, []);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
@@ -1219,6 +1259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paymentMode: payload.paymentMode,
         upiRef: safeUpiRef,
         paymentProofUrl: payload.paymentProofUrl,
+        promoCode: payload.promoCode ?? null,
         items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
         customerLat: liveGps?.lat ?? null,
         customerLng: liveGps?.lng ?? null,
@@ -1261,6 +1302,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerLat: rpcRes.serverOrder.customerLat ?? liveGps?.lat ?? null,
         customerLng: rpcRes.serverOrder.customerLng ?? liveGps?.lng ?? null,
         freeDeliveryApplied: Boolean(rpcRes.serverOrder.freeDeliveryApplied),
+        promoCode: rpcRes.serverOrder.promoCode ?? null,
+        discountAmount: rpcRes.serverOrder.discountAmount ?? 0,
         total: rpcRes.serverOrder.total,
         etaRange: village.etaRange,
         rider: null,
@@ -2146,6 +2189,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  // Promo Codes (`public.promo_codes`)
+  const createPromoCode = async (params: {
+    code: string;
+    discountType: PromoDiscountType;
+    discountValue: number;
+    minOrderValue: number;
+    maxUses: number | null;
+    isActive: boolean;
+    firstOrderOnly: boolean;
+  }): Promise<{ ok: boolean; data?: PromoCode; errorMessage?: string }> => {
+    const res = await createPromoCodeInSupabase(params);
+    if (!res.ok || !res.data) {
+      showToast(res.errorMessage || 'Could not save promo code.');
+      return res;
+    }
+    const saved = res.data;
+    setPromoCodes((prev) => {
+      const exists = prev.some((p) => p.code === saved.code);
+      return exists ? prev.map((p) => (p.code === saved.code ? saved : p)) : [saved, ...prev];
+    });
+    showToast(`Promo code ${saved.code} saved!`);
+    return res;
+  };
+
+  const togglePromoCode = async (
+    code: string
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const existing = promoCodes.find((p) => p.code === code);
+    const nextActive = existing ? !existing.isActive : true;
+    const res = await togglePromoCodeActiveInSupabase(code, nextActive);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to toggle promo code.');
+      return res;
+    }
+    setPromoCodes((prev) =>
+      prev.map((p) => (p.code === code ? { ...p, isActive: nextActive } : p))
+    );
+    showToast(nextActive ? `Promo ${code} ACTIVATED` : `Promo ${code} DEACTIVATED`);
+    return { ok: true };
+  };
+
+  const deletePromoCode = async (
+    code: string
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const res = await deletePromoCodeInSupabase(code);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to delete promo code.');
+      return res;
+    }
+    setPromoCodes((prev) => prev.filter((p) => p.code !== code));
+    showToast(`Promo ${code} deleted.`);
+    return { ok: true };
+  };
+
+  const validatePromoCode = useCallback(
+    async (params: {
+      code: string;
+      subtotal: number;
+      deliveryFee: number;
+      customerPhone?: string;
+    }): Promise<PromoValidationResult> => {
+      return validatePromoCodeInSupabase(params);
+    },
+    []
+  );
+
   // 2-Step Auth helpers
   const isPhoneVerified = (phone: string) => {
     const clean = phone.replace(/\D/g, '');
@@ -2315,6 +2424,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         submitCustomOrder,
         updateCustomOrder,
         refreshCustomOrdersFromSupabase,
+        promoCodes,
+        createPromoCode,
+        togglePromoCode,
+        deletePromoCode,
+        validatePromoCode,
+        refreshPromoCodesFromSupabase,
         authUser,
         isAuthLoading,
         userProfile,

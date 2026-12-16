@@ -19,6 +19,7 @@ import {
   ShoppingBag,
   Smartphone,
   Star,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   PaymentMode,
   PaymentStatus,
   Product,
+  PromoValidationResult,
   UserAddress,
 } from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
@@ -74,6 +76,7 @@ export const CartCheckoutScreen: React.FC = () => {
     saveUserAddress,
     setDefaultUserAddress,
     deleteUserAddress,
+    validatePromoCode,
     placeCartOrder,
     isSubmittingOrder,
     showToast,
@@ -108,6 +111,12 @@ export const CartCheckoutScreen: React.FC = () => {
   const [isUploadingProof, setIsUploadingProof] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [error, setError] = useState('');
+
+  // Promo Code State (validated live against Supabase `public.promo_codes`)
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<PromoValidationResult | null>(null);
+  const [promoError, setPromoError] = useState('');
+  const [isApplyingPromo, setIsApplyingPromo] = useState(false);
 
   const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
@@ -249,8 +258,66 @@ export const CartCheckoutScreen: React.FC = () => {
   ]);
 
   const calculatedDeliveryFee = deliveryQuote ? deliveryQuote.deliveryFee : null;
-  const checkoutGrandTotal =
-    calculatedDeliveryFee !== null ? cartSubtotal + calculatedDeliveryFee : cartSubtotal;
+  const promoDiscount = appliedPromo?.valid ? appliedPromo.discountAmount : 0;
+  const checkoutGrandTotal = Math.max(
+    0,
+    (calculatedDeliveryFee !== null ? cartSubtotal + calculatedDeliveryFee : cartSubtotal) -
+      promoDiscount
+  );
+
+  // Re-validate applied promo code whenever subtotal, delivery fee, or phone changes
+  useEffect(() => {
+    if (!appliedPromo?.valid || !appliedPromo.code) return;
+    let cancelled = false;
+    void validatePromoCode({
+      code: appliedPromo.code,
+      subtotal: cartSubtotal,
+      deliveryFee: calculatedDeliveryFee ?? 0,
+      customerPhone,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.valid) {
+        setAppliedPromo(res);
+        setPromoError('');
+      } else {
+        setAppliedPromo(null);
+        setPromoError(res.message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cartSubtotal, calculatedDeliveryFee, customerPhone, appliedPromo?.code, appliedPromo?.valid, validatePromoCode]);
+
+  const handleApplyPromoCode = async () => {
+    const clean = promoInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (clean.length < 2) {
+      setPromoError(
+        lang === 'hi' ? 'कृपया सही प्रोमो कोड दर्ज करें।' : 'Please enter a valid promo code.'
+      );
+      return;
+    }
+    setPromoError('');
+    setIsApplyingPromo(true);
+    try {
+      const res = await validatePromoCode({
+        code: clean,
+        subtotal: cartSubtotal,
+        deliveryFee: calculatedDeliveryFee ?? 0,
+        customerPhone,
+      });
+      if (!res.valid) {
+        setAppliedPromo(null);
+        setPromoError(res.message);
+        return;
+      }
+      setAppliedPromo(res);
+      setPromoInput(res.code || clean);
+      showToast(res.message);
+    } finally {
+      setIsApplyingPromo(false);
+    }
+  };
 
   // Strict mandatory delivery fields validation (including required Share Live Location)
   const cleanName = sanitizeText(customerName, 80);
@@ -466,6 +533,7 @@ export const CartCheckoutScreen: React.FC = () => {
         customerLng: customerGpsCoords?.lng ?? null,
         distanceKm: deliveryQuote?.distanceKm ?? null,
         freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
+        promoCode: appliedPromo?.valid ? appliedPromo.code ?? null : null,
       });
 
       if (dispatchViaWhatsApp) {
@@ -693,10 +761,74 @@ export const CartCheckoutScreen: React.FC = () => {
             )}
           </div>
 
+          {/* Apply Promo Code (`public.promo_codes`) */}
+          <div className="pt-2 border-t border-[#E8ECF0] space-y-2">
+            {appliedPromo?.valid ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F0FDF4] border border-green-200 px-3 py-2 text-[12px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Tag className="w-3.5 h-3.5 text-[#15803D] shrink-0" />
+                  <span className="font-semibold text-[#15803D] truncate">
+                    <span className="font-mono font-bold">{appliedPromo.code}</span> applied • Saved ₹
+                    {appliedPromo.discountAmount}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedPromo(null);
+                    setPromoError('');
+                  }}
+                  className="text-[11px] font-bold text-[#991B1B] hover:underline shrink-0"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Tag className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => {
+                      setPromoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''));
+                      if (promoError) setPromoError('');
+                    }}
+                    placeholder={lang === 'hi' ? 'प्रोमो कोड डालें (जैसे WELCOME20)' : 'Apply Promo Code (e.g. WELCOME20)'}
+                    className="w-full rounded-xl border border-[#E8ECF0] bg-white pl-8 pr-3 py-2 text-[12px] font-mono font-semibold uppercase text-[#111827] focus:outline-none focus:border-[#EA580C]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isApplyingPromo || promoInput.trim().length < 2}
+                  onClick={() => void handleApplyPromoCode()}
+                  className="px-3.5 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 disabled:opacity-45 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition"
+                >
+                  {isApplyingPromo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{lang === 'hi' ? 'लागू करें' : 'Apply'}</span>
+                </button>
+              </div>
+            )}
+            {promoError && (
+              <p className="text-[11px] font-medium text-[#991B1B]">{promoError}</p>
+            )}
+          </div>
+
+          {promoDiscount > 0 && (
+            <div className="flex justify-between text-[#15803D] font-semibold">
+              <span>
+                {lang === 'hi' ? 'प्रोमो छूट' : 'Promo Discount'} ({appliedPromo?.code})
+              </span>
+              <span>-₹{promoDiscount}</span>
+            </div>
+          )}
+
           <div className="pt-2.5 border-t border-[#E8ECF0] flex justify-between text-[15px] font-bold text-[#111827]">
             <span>{lang === 'hi' ? 'कुल देय राशि' : 'To Pay'}</span>
             <span>
-              {deliveryQuote ? `₹${checkoutGrandTotal}` : `₹${cartSubtotal} + Delivery`}
+              {deliveryQuote
+                ? `₹${checkoutGrandTotal}`
+                : `₹${Math.max(0, cartSubtotal - promoDiscount)} + Delivery`}
             </span>
           </div>
         </div>

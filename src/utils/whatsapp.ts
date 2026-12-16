@@ -61,6 +61,9 @@ export function formatWhatsAppOrderSummary(order: Order, lang: Language): string
     ``,
     `💰 Subtotal: ₹${order.subtotal}`,
     `🛵 ${deliveryLine}`,
+    order.discountAmount && order.discountAmount > 0
+      ? `🏷️ Promo${order.promoCode ? ` (${order.promoCode})` : ''}: -₹${order.discountAmount}`
+      : null,
     `✅ *Grand Total: ₹${order.total}*`,
     `💳 *Payment:* ${paymentLabel} (${paymentStatusLabel})`,
     order.upiRef ? `🧾 *UPI Ref / UTR:* ${order.upiRef}` : null,

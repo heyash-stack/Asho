@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Star,
   Store as StoreIcon,
+  Tag,
   Trash2,
   Truck,
   UserCheck,
@@ -33,7 +34,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { CAFE_MENU_CATEGORIES } from '../data/cafeCatalog';
 import { uploadMenuImage } from '../lib/supabaseService';
-import { CustomOrderStatus, OrderStatus, Product, Store } from '../types';
+import { CustomOrderStatus, OrderStatus, Product, PromoDiscountType, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { playOrderBeepOnce } from '../utils/soundAlert';
@@ -75,6 +76,7 @@ export const AdminScreen: React.FC = () => {
     userProfiles,
     partnerRegistrations,
     customOrders,
+    promoCodes,
     customerRatings,
     appSettings,
     latestIncomingOrder,
@@ -86,6 +88,10 @@ export const AdminScreen: React.FC = () => {
     updateOrderPaymentStatus,
     updateCustomOrder,
     refreshCustomOrdersFromSupabase,
+    createPromoCode,
+    togglePromoCode,
+    deletePromoCode,
+    refreshPromoCodesFromSupabase,
     refreshOrdersFromSupabase,
     refreshAdminData,
     setActiveTrackerOrderId,
@@ -108,10 +114,29 @@ export const AdminScreen: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<'orders' | 'custom' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
+  const [tab, setTab] = useState<'orders' | 'custom' | 'promos' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
   const [customFilter, setCustomFilter] = useState<CustomOrderStatus | 'all'>('all');
   const [feeDrafts, setFeeDrafts] = useState<Record<string, string>>({});
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
+  const [promoDraft, setPromoDraft] = useState<{
+    code: string;
+    discountType: PromoDiscountType;
+    discountValue: string;
+    minOrderValue: string;
+    maxUses: string;
+    firstOrderOnly: boolean;
+    isActive: boolean;
+  }>({
+    code: '',
+    discountType: 'flat',
+    discountValue: '20',
+    minOrderValue: '99',
+    maxUses: '',
+    firstOrderOnly: false,
+    isActive: true,
+  });
+  const [promoError, setPromoError] = useState('');
+  const [isSavingPromo, setIsSavingPromo] = useState(false);
   const [regFilter, setRegFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [villageFilter, setVillageFilter] = useState('all');
@@ -425,12 +450,13 @@ export const AdminScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 6 Clean Responsive Navigation Tabs */}
+        {/* 7 Clean Responsive Navigation Tabs */}
         <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'orders', label: 'Orders', icon: ClipboardList, count: orders.length },
               { id: 'custom', label: 'Kuch Bhi', icon: PackagePlus, count: customOrders.length },
+              { id: 'promos', label: 'Promo Codes', icon: Tag, count: promoCodes.length },
               { id: 'stores', label: 'Cafe & Menu', icon: Coffee, count: stores.length },
               { id: 'delivery', label: 'Delivery Boys', icon: Bike, count: deliveryPartners.length },
               {
@@ -973,6 +999,311 @@ export const AdminScreen: React.FC = () => {
                             ))}
                           </select>
                         </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB: PROMO CODES ==================== */}
+        {tab === 'promos' && (
+          <div className="space-y-6">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPromoError('');
+                const cleanCode = promoDraft.code
+                  .trim()
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9_-]/g, '');
+                if (cleanCode.length < 2) {
+                  setPromoError('Enter a valid promo code (e.g. WELCOME20, FIRST50).');
+                  return;
+                }
+                const val = Number(promoDraft.discountValue || 0);
+                if (
+                  promoDraft.discountType !== 'free_delivery' &&
+                  (!Number.isFinite(val) || val <= 0)
+                ) {
+                  setPromoError('Enter a valid positive discount value.');
+                  return;
+                }
+                if (promoDraft.discountType === 'percentage' && val > 100) {
+                  setPromoError('Percentage discount cannot exceed 100%.');
+                  return;
+                }
+                const minVal = Math.max(0, Math.round(Number(promoDraft.minOrderValue || 0)));
+                const maxUsesParsed =
+                  promoDraft.maxUses.trim() === '' ? null : Math.round(Number(promoDraft.maxUses));
+                if (maxUsesParsed !== null && (!Number.isFinite(maxUsesParsed) || maxUsesParsed <= 0)) {
+                  setPromoError('Max uses must be a positive number or left blank for unlimited.');
+                  return;
+                }
+
+                setIsSavingPromo(true);
+                try {
+                  const res = await createPromoCode({
+                    code: cleanCode,
+                    discountType: promoDraft.discountType,
+                    discountValue: promoDraft.discountType === 'free_delivery' ? 0 : Math.round(val),
+                    minOrderValue: minVal,
+                    maxUses: maxUsesParsed,
+                    isActive: promoDraft.isActive,
+                    firstOrderOnly: promoDraft.firstOrderOnly,
+                  });
+                  if (!res.ok) {
+                    setPromoError(res.errorMessage || 'Could not create promo code.');
+                    return;
+                  }
+                  setPromoDraft({
+                    code: '',
+                    discountType: 'flat',
+                    discountValue: '20',
+                    minOrderValue: '99',
+                    maxUses: '',
+                    firstOrderOnly: false,
+                    isActive: true,
+                  });
+                } finally {
+                  setIsSavingPromo(false);
+                }
+              }}
+              className="card-surface rounded-2xl p-4 space-y-3 max-w-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-1.5">
+                  <Tag className="w-4 h-4 text-[#EA580C]" />
+                  Create Promo Code
+                </h2>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setIsRefreshing(true);
+                    await refreshPromoCodesFromSupabase();
+                    setIsRefreshing(false);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-[#E8ECF0] bg-white text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Promo Code *
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={promoDraft.code}
+                    onChange={(e) =>
+                      setPromoDraft((p) => ({
+                        ...p,
+                        code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                      }))
+                    }
+                    placeholder="WELCOME20"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] font-mono font-bold uppercase focus:outline-none focus:border-[#EA580C]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Discount Type
+                  </label>
+                  <select
+                    value={promoDraft.discountType}
+                    onChange={(e) =>
+                      setPromoDraft((p) => ({
+                        ...p,
+                        discountType: e.target.value as PromoDiscountType,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-medium"
+                  >
+                    <option value="flat">Flat ₹ Off</option>
+                    <option value="percentage">Percentage % Off</option>
+                    <option value="free_delivery">Free Delivery</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    {promoDraft.discountType === 'percentage'
+                      ? 'Discount % *'
+                      : promoDraft.discountType === 'free_delivery'
+                      ? 'Value (Auto)'
+                      : 'Discount ₹ *'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={promoDraft.discountType === 'percentage' ? 100 : 5000}
+                    disabled={promoDraft.discountType === 'free_delivery'}
+                    value={promoDraft.discountType === 'free_delivery' ? '0' : promoDraft.discountValue}
+                    onChange={(e) => setPromoDraft((p) => ({ ...p, discountValue: e.target.value }))}
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] font-semibold tabular-nums disabled:bg-[#F5F7FA]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Min Order Value (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={promoDraft.minOrderValue}
+                    onChange={(e) => setPromoDraft((p) => ({ ...p, minOrderValue: e.target.value }))}
+                    placeholder="0"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#6B7280] mb-1">
+                    Max Uses (blank = unlimited)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={promoDraft.maxUses}
+                    onChange={(e) => setPromoDraft((p) => ({ ...p, maxUses: e.target.value }))}
+                    placeholder="Unlimited"
+                    className="w-full rounded-xl border border-[#E8ECF0] px-3 py-2 text-[13px] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 text-[12px] font-medium text-[#111827] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={promoDraft.firstOrderOnly}
+                    onChange={(e) =>
+                      setPromoDraft((p) => ({ ...p, firstOrderOnly: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-[#EA580C]"
+                  />
+                  First Order Only
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-[12px] font-medium text-[#111827] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={promoDraft.isActive}
+                    onChange={(e) => setPromoDraft((p) => ({ ...p, isActive: e.target.checked }))}
+                    className="w-4 h-4 accent-[#15803D]"
+                  />
+                  Active Immediately
+                </label>
+              </div>
+
+              {promoError && (
+                <p className="text-[12px] text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 rounded-xl">
+                  {promoError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSavingPromo}
+                className="px-4 py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-[13px] font-semibold inline-flex items-center gap-1.5"
+              >
+                {isSavingPromo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                <span>Save Promo Code</span>
+              </button>
+            </form>
+
+            {promoCodes.length === 0 ? (
+              <div className="card-surface rounded-2xl p-8 text-center text-[13px] text-[#6B7280]">
+                No promo codes created yet. Create your first code above.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {promoCodes.map((promo) => {
+                  const discountLabel =
+                    promo.discountType === 'flat'
+                      ? `₹${promo.discountValue} OFF`
+                      : promo.discountType === 'percentage'
+                      ? `${promo.discountValue}% OFF`
+                      : 'FREE DELIVERY';
+
+                  return (
+                    <div
+                      key={promo.code}
+                      className={`card-surface rounded-2xl p-4 flex items-start justify-between gap-3 ${
+                        promo.isActive ? '' : 'opacity-70 bg-[#FAFBFD]'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-[14px] font-extrabold text-[#111827] bg-[#FFF7ED] border border-orange-200 px-2 py-0.5 rounded-lg">
+                            {promo.code}
+                          </span>
+                          <span className="text-[11px] font-bold text-[#15803D] bg-[#F0FDF4] px-2 py-0.5 rounded-full">
+                            {discountLabel}
+                          </span>
+                        </div>
+
+                        <div className="text-[11px] text-[#6B7280] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                          <span>Min order: ₹{promo.minOrderValue}</span>
+                          <span>•</span>
+                          <span>
+                            Uses: {promo.currentUses}
+                            {promo.maxUses != null ? ` / ${promo.maxUses}` : ' (∞)'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              promo.isActive
+                                ? 'bg-[#F0FDF4] text-[#15803D]'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {promo.isActive ? 'Active' : 'Inactive'}
+                          </span>
+                          {promo.firstOrderOnly && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                              First Order Only
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={promo.isActive}
+                          aria-label={`Toggle promo ${promo.code}`}
+                          onClick={() => void togglePromoCode(promo.code)}
+                          className={`w-10 h-6 rounded-full transition relative ${
+                            promo.isActive ? 'bg-[#15803D]' : 'bg-slate-300'
+                          }`}
+                        >
+                          <span
+                            className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                              promo.isActive ? 'translate-x-5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deletePromoCode(promo.code)}
+                          aria-label={`Delete promo ${promo.code}`}
+                          className="w-8 h-8 rounded-lg border border-[#E8ECF0] hover:bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );

@@ -15,6 +15,9 @@ import {
   PaymentMode,
   PaymentStatus,
   Product,
+  PromoCode,
+  PromoDiscountType,
+  PromoValidationResult,
   Store,
   UserAddress,
   UserProfile,
@@ -249,6 +252,8 @@ export interface DbOrderRow {
   customer_lat?: number | null;
   customer_lng?: number | null;
   free_delivery_applied?: boolean | null;
+  promo_code?: string | null;
+  discount_amount?: number | null;
   total: number;
   eta_range: string;
   rider?: { id?: string; name?: string; phone?: string } | null;
@@ -527,6 +532,8 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     customerLat: row.customer_lat ?? null,
     customerLng: row.customer_lng ?? null,
     freeDeliveryApplied: Boolean(row.free_delivery_applied),
+    promoCode: row.promo_code ?? null,
+    discountAmount: row.discount_amount != null ? Number(row.discount_amount) : 0,
     total: row.total,
     etaRange: row.eta_range || '20–25 mins',
     rider:
@@ -1008,6 +1015,8 @@ export interface VerifiedOrderRpcResult {
     customerLat?: number | null;
     customerLng?: number | null;
     freeDeliveryApplied?: boolean;
+    promoCode?: string | null;
+    discountAmount?: number;
     paymentProofUrl?: string;
     total: number;
     paymentStatus: PaymentStatus;
@@ -1018,7 +1027,7 @@ export interface VerifiedOrderRpcResult {
 
 /**
  * Calls server-side PostgreSQL RPC `create_verified_order` so prices, Haversine ₹10/km delivery fees,
- * Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
+ * promo discounts, Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
  */
 export async function createVerifiedOrderInSupabase(params: {
   locationId: string;
@@ -1029,6 +1038,7 @@ export async function createVerifiedOrderInSupabase(params: {
   paymentMode: PaymentMode;
   upiRef?: string;
   paymentProofUrl?: string;
+  promoCode?: string | null;
   items: { productId: string; quantity: number }[];
   customerLat?: number | null;
   customerLng?: number | null;
@@ -1053,16 +1063,32 @@ export async function createVerifiedOrderInSupabase(params: {
     p_customer_lng: params.customerLng ?? null,
   };
 
-  let { data, error } = await supabase.rpc('create_verified_order', {
+  const withProofArgs = {
     ...baseArgs,
     p_payment_proof_url: sanitizeSafeImageUrl(params.paymentProofUrl) ?? null,
+  };
+
+  const cleanPromo = params.promoCode
+    ? params.promoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32)
+    : null;
+
+  let { data, error } = await supabase.rpc('create_verified_order', {
+    ...withProofArgs,
+    p_promo_code: cleanPromo || null,
   });
+
+  // Backward-compatible retry if `promo_codes.sql` hasn't been applied yet (11-arg RPC)
+  if (error && error.message.toLowerCase().includes('create_verified_order')) {
+    const retry11 = await supabase.rpc('create_verified_order', withProofArgs);
+    data = retry11.data;
+    error = retry11.error;
+  }
 
   // Backward-compatible retry if `lifecycle_v3.sql` hasn't been applied yet (10-arg RPC)
   if (error && error.message.toLowerCase().includes('create_verified_order')) {
-    const retry = await supabase.rpc('create_verified_order', baseArgs);
-    data = retry.data;
-    error = retry.error;
+    const retry10 = await supabase.rpc('create_verified_order', baseArgs);
+    data = retry10.data;
+    error = retry10.error;
   }
 
   if (error) {
@@ -1078,6 +1104,8 @@ export async function createVerifiedOrderInSupabase(params: {
     customer_lat?: number | null;
     customer_lng?: number | null;
     free_delivery_applied?: boolean;
+    promo_code?: string | null;
+    discount_amount?: number | null;
     payment_proof_url?: string | null;
     total: number;
     payment_status: PaymentStatus;
@@ -1094,6 +1122,8 @@ export async function createVerifiedOrderInSupabase(params: {
       customerLat: parsed.customer_lat ?? params.customerLat ?? null,
       customerLng: parsed.customer_lng ?? params.customerLng ?? null,
       freeDeliveryApplied: Boolean(parsed.free_delivery_applied),
+      promoCode: parsed.promo_code ?? null,
+      discountAmount: parsed.discount_amount != null ? Number(parsed.discount_amount) : 0,
       paymentProofUrl: sanitizeSafeImageUrl(parsed.payment_proof_url) ?? params.paymentProofUrl,
       total: parsed.total,
       paymentStatus: parsed.payment_status,
@@ -1965,4 +1995,219 @@ export async function updateCustomOrderInSupabase(
 
   const { error } = await supabase.from('custom_orders').update(payload).eq('id', id);
   return { ok: !error, errorMessage: error?.message };
+}
+
+// ----------------------------------------------------------------------------
+// PROMO CODES (`public.promo_codes`) — ADMIN CRUD & CHECKOUT VALIDATION
+// ----------------------------------------------------------------------------
+interface DbPromoCodeRow {
+  code: string;
+  discount_type: PromoDiscountType;
+  discount_value: number;
+  min_order_value: number;
+  max_uses?: number | null;
+  current_uses?: number | null;
+  is_active: boolean;
+  first_order_only: boolean;
+  created_at?: string;
+}
+
+function mapPromoCodeRow(row: DbPromoCodeRow): PromoCode {
+  return {
+    code: row.code,
+    discountType: row.discount_type,
+    discountValue: Number(row.discount_value ?? 0),
+    minOrderValue: Number(row.min_order_value ?? 0),
+    maxUses: row.max_uses != null ? Number(row.max_uses) : null,
+    currentUses: Number(row.current_uses ?? 0),
+    isActive: row.is_active !== false,
+    firstOrderOnly: Boolean(row.first_order_only),
+    createdAt: row.created_at,
+  };
+}
+
+export async function fetchPromoCodesFromSupabase(): Promise<PromoCode[]> {
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from('promo_codes')
+    .select('code, discount_type, discount_value, min_order_value, max_uses, current_uses, is_active, first_order_only, created_at')
+    .order('created_at', { ascending: false });
+
+  if (error || !data) {
+    if (error && !error.message.toLowerCase().includes('promo_codes')) {
+      console.warn('fetchPromoCodesFromSupabase failed:', error.message);
+    }
+    return [];
+  }
+
+  return (data as DbPromoCodeRow[]).map(mapPromoCodeRow);
+}
+
+export async function createPromoCodeInSupabase(params: {
+  code: string;
+  discountType: PromoDiscountType;
+  discountValue: number;
+  minOrderValue: number;
+  maxUses: number | null;
+  isActive: boolean;
+  firstOrderOnly: boolean;
+}): Promise<{ ok: boolean; data?: PromoCode; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const cleanCode = params.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+  if (cleanCode.length < 2) {
+    return { ok: false, errorMessage: 'Promo code must be at least 2 characters (letters/numbers).' };
+  }
+  const safeVal =
+    params.discountType === 'free_delivery'
+      ? 0
+      : Math.max(1, Math.round(params.discountValue));
+  if (params.discountType === 'percentage' && safeVal > 100) {
+    return { ok: false, errorMessage: 'Percentage discount cannot exceed 100%.' };
+  }
+
+  const { data, error } = await supabase
+    .from('promo_codes')
+    .upsert(
+      {
+        code: cleanCode,
+        discount_type: params.discountType,
+        discount_value: safeVal,
+        min_order_value: Math.max(0, Math.round(params.minOrderValue || 0)),
+        max_uses: params.maxUses && params.maxUses > 0 ? Math.round(params.maxUses) : null,
+        is_active: Boolean(params.isActive),
+        first_order_only: Boolean(params.firstOrderOnly),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'code' }
+    )
+    .select('code, discount_type, discount_value, min_order_value, max_uses, current_uses, is_active, first_order_only, created_at')
+    .maybeSingle();
+
+  if (error || !data) {
+    return { ok: false, errorMessage: error?.message || 'Could not save promo code.' };
+  }
+
+  return { ok: true, data: mapPromoCodeRow(data as DbPromoCodeRow) };
+}
+
+export async function togglePromoCodeActiveInSupabase(
+  code: string,
+  isActive: boolean
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const { error } = await supabase
+    .from('promo_codes')
+    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .eq('code', code);
+
+  return { ok: !error, errorMessage: error?.message };
+}
+
+export async function deletePromoCodeInSupabase(
+  code: string
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const { error } = await supabase.from('promo_codes').delete().eq('code', code);
+  return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Validates a promo code against Supabase (`validate_promo_code` RPC, with live table fallback)
+ * and calculates the exact discount amount to deduct from the final total.
+ */
+export async function validatePromoCodeInSupabase(params: {
+  code: string;
+  subtotal: number;
+  deliveryFee: number;
+  customerPhone?: string;
+}): Promise<PromoValidationResult> {
+  if (!supabase) {
+    return { valid: false, discountAmount: 0, message: 'Supabase is not connected.' };
+  }
+
+  const cleanCode = params.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+  if (cleanCode.length < 2) {
+    return { valid: false, discountAmount: 0, message: 'Please enter a valid promo code.' };
+  }
+
+  const { data, error } = await supabase.rpc('validate_promo_code', {
+    p_code: cleanCode,
+    p_subtotal: Math.max(0, Math.round(params.subtotal)),
+    p_delivery_fee: Math.max(0, Math.round(params.deliveryFee)),
+    p_customer_phone: params.customerPhone ? sanitizePhone(params.customerPhone) : null,
+  });
+
+  if (!error && data) {
+    const parsed = data as {
+      valid?: boolean;
+      code?: string;
+      discount_type?: PromoDiscountType;
+      discount_value?: number;
+      discount_amount?: number;
+      min_order_value?: number;
+      first_order_only?: boolean;
+      message?: string;
+    };
+    return {
+      valid: Boolean(parsed.valid),
+      code: parsed.code,
+      discountType: parsed.discount_type,
+      discountValue: parsed.discount_value,
+      discountAmount: Math.max(0, Number(parsed.discount_amount ?? 0)),
+      minOrderValue: parsed.min_order_value,
+      firstOrderOnly: parsed.first_order_only,
+      message: parsed.message || (parsed.valid ? 'Promo code applied!' : 'Invalid promo code.'),
+    };
+  }
+
+  // Fallback to direct live `promo_codes` table lookup if RPC isn't installed yet
+  const { data: row, error: tableErr } = await supabase
+    .from('promo_codes')
+    .select('code, discount_type, discount_value, min_order_value, max_uses, current_uses, is_active, first_order_only')
+    .eq('code', cleanCode)
+    .maybeSingle();
+
+  if (tableErr) {
+    return { valid: false, discountAmount: 0, message: tableErr.message };
+  }
+  if (!row) {
+    return { valid: false, discountAmount: 0, message: 'Promo code not found.' };
+  }
+
+  const p = mapPromoCodeRow(row as DbPromoCodeRow);
+  if (!p.isActive) {
+    return { valid: false, discountAmount: 0, message: 'This promo code is currently inactive.' };
+  }
+  if (p.maxUses != null && p.currentUses >= p.maxUses) {
+    return { valid: false, discountAmount: 0, message: 'This promo code has reached its usage limit.' };
+  }
+  if (params.subtotal < p.minOrderValue) {
+    return {
+      valid: false,
+      discountAmount: 0,
+      message: `Minimum order of ₹${p.minOrderValue} required for ${p.code}.`,
+    };
+  }
+
+  const discountAmount =
+    p.discountType === 'flat'
+      ? Math.min(p.discountValue, Math.max(0, params.subtotal))
+      : p.discountType === 'percentage'
+      ? Math.min(Math.max(0, params.subtotal), Math.round((params.subtotal * p.discountValue) / 100))
+      : Math.max(0, params.deliveryFee);
+
+  return {
+    valid: true,
+    code: p.code,
+    discountType: p.discountType,
+    discountValue: p.discountValue,
+    discountAmount,
+    minOrderValue: p.minOrderValue,
+    firstOrderOnly: p.firstOrderOnly,
+    message: `${p.code} applied! You save ₹${discountAmount}.`,
+  };
 }

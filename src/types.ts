@@ -215,6 +215,31 @@ export interface OrderItemSnapshot {
   storePhone: string;
 }
 
+export type PromoDiscountType = 'flat' | 'percentage' | 'free_delivery';
+
+export interface PromoCode {
+  code: string;
+  discountType: PromoDiscountType;
+  discountValue: number;
+  minOrderValue: number;
+  maxUses: number | null;
+  currentUses: number;
+  isActive: boolean;
+  firstOrderOnly: boolean;
+  createdAt?: string;
+}
+
+export interface PromoValidationResult {
+  valid: boolean;
+  code?: string;
+  discountType?: PromoDiscountType;
+  discountValue?: number;
+  discountAmount: number;
+  minOrderValue?: number;
+  firstOrderOnly?: boolean;
+  message: string;
+}
+
 export interface Order {
   id: string;
   createdAt: string;
@@ -241,6 +266,8 @@ export interface Order {
   customerLat?: number | null;
   customerLng?: number | null;
   freeDeliveryApplied?: boolean;
+  promoCode?: string | null;
+  discountAmount?: number;
   total: number;
   etaRange: string;
   rider?: {
