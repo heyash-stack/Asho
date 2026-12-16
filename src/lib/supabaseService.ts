@@ -182,6 +182,9 @@ interface DbUserProfileRow {
   delivery_partner_id?: string | null;
   cod_enabled?: boolean | null;
   free_delivery_enabled?: boolean | null;
+  referral_code?: string | null;
+  referred_by?: string | null;
+  wallet_balance?: number | string | null;
   created_at?: string;
 }
 
@@ -254,6 +257,7 @@ export interface DbOrderRow {
   free_delivery_applied?: boolean | null;
   promo_code?: string | null;
   discount_amount?: number | null;
+  wallet_used?: number | string | null;
   total: number;
   eta_range: string;
   rider?: { id?: string; name?: string; phone?: string } | null;
@@ -447,6 +451,9 @@ function mapUserProfileRow(row: DbUserProfileRow): UserProfile {
     deliveryPartnerId: row.delivery_partner_id ?? null,
     codEnabled: Boolean(row.cod_enabled),
     freeDeliveryEnabled: Boolean(row.free_delivery_enabled),
+    referralCode: row.referral_code ?? null,
+    referredBy: row.referred_by ?? null,
+    walletBalance: Math.max(0, Number(row.wallet_balance ?? 0)),
     createdAt: row.created_at,
   };
 }
@@ -534,6 +541,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     freeDeliveryApplied: Boolean(row.free_delivery_applied),
     promoCode: row.promo_code ?? null,
     discountAmount: row.discount_amount != null ? Number(row.discount_amount) : 0,
+    walletUsed: row.wallet_used != null ? Number(row.wallet_used) : 0,
     total: row.total,
     etaRange: row.eta_range || '20–25 mins',
     rider:
@@ -571,15 +579,31 @@ export async function fetchMyUserProfile(user: {
     (typeof user.user_metadata?.phone === 'string' ? user.user_metadata.phone : '');
   const cleanPhone = sanitizePhone(rawPhone);
 
-  const selectCols =
+  const selectColsWithWallet =
+    'id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, referral_code, referred_by, wallet_balance, created_at';
+  const selectColsBase =
     'id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at';
 
-  // 1. Read directly from `public.profiles`
-  const { data, error } = await supabase
+  // 1. Read directly from `public.profiles` (retry without wallet/referral cols if migration hasn't been applied yet)
+  let { data, error } = await supabase
     .from('profiles')
-    .select(selectCols)
+    .select(selectColsWithWallet)
     .eq('id', user.id)
     .maybeSingle();
+
+  if (
+    error &&
+    (error.message.toLowerCase().includes('wallet_balance') ||
+      error.message.toLowerCase().includes('referral_code'))
+  ) {
+    const retry = await supabase
+      .from('profiles')
+      .select(selectColsBase)
+      .eq('id', user.id)
+      .maybeSingle();
+    data = retry.data as typeof data;
+    error = retry.error;
+  }
 
   if (!error) {
     if (data) {
@@ -589,7 +613,7 @@ export async function fetchMyUserProfile(user: {
 
     // Row missing in `public.profiles` -> insert it automatically with `role: 'customer'` (or `'admin'` for primary admin)
     const defaultRole: UserRole = isAdminEmail ? 'admin' : 'customer';
-    const { data: created, error: insertErr } = await supabase
+    let { data: created, error: insertErr } = await supabase
       .from('profiles')
       .upsert(
         {
@@ -604,8 +628,34 @@ export async function fetchMyUserProfile(user: {
         },
         { onConflict: 'id' }
       )
-      .select(selectCols)
+      .select(selectColsWithWallet)
       .maybeSingle();
+
+    if (
+      insertErr &&
+      (insertErr.message.toLowerCase().includes('wallet_balance') ||
+        insertErr.message.toLowerCase().includes('referral_code'))
+    ) {
+      const retryCreate = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: user.id,
+            email: user.email?.trim().toLowerCase() ?? null,
+            full_name: metaName || null,
+            phone: cleanPhone.length === 10 ? cleanPhone : null,
+            role: defaultRole,
+            cod_enabled: false,
+            free_delivery_enabled: false,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        )
+        .select(selectColsBase)
+        .maybeSingle();
+      created = retryCreate.data as typeof created;
+      insertErr = retryCreate.error;
+    }
 
     if (!insertErr && created) {
       const mapped = mapUserProfileRow(created as DbUserProfileRow);
@@ -620,6 +670,9 @@ export async function fetchMyUserProfile(user: {
       role: defaultRole,
       codEnabled: false,
       freeDeliveryEnabled: false,
+      referralCode: null,
+      referredBy: null,
+      walletBalance: 0,
     };
   }
 
@@ -643,6 +696,9 @@ export async function fetchMyUserProfile(user: {
     role: isAdminEmail ? 'admin' : 'customer',
     codEnabled: false,
     freeDeliveryEnabled: false,
+    referralCode: null,
+    referredBy: null,
+    walletBalance: 0,
   };
 }
 
@@ -1017,6 +1073,8 @@ export interface VerifiedOrderRpcResult {
     freeDeliveryApplied?: boolean;
     promoCode?: string | null;
     discountAmount?: number;
+    walletUsed?: number;
+    remainingWalletBalance?: number;
     paymentProofUrl?: string;
     total: number;
     paymentStatus: PaymentStatus;
@@ -1027,7 +1085,7 @@ export interface VerifiedOrderRpcResult {
 
 /**
  * Calls server-side PostgreSQL RPC `create_verified_order` so prices, Haversine ₹10/km delivery fees,
- * promo discounts, Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
+ * promo discounts, wallet balance redemption, Admin COD permissions, Admin free delivery controls, live coordinates, and totals are ALWAYS verified in DB.
  */
 export async function createVerifiedOrderInSupabase(params: {
   locationId: string;
@@ -1039,6 +1097,7 @@ export async function createVerifiedOrderInSupabase(params: {
   upiRef?: string;
   paymentProofUrl?: string;
   promoCode?: string | null;
+  useWallet?: boolean;
   items: { productId: string; quantity: number }[];
   customerLat?: number | null;
   customerLng?: number | null;
@@ -1072,10 +1131,22 @@ export async function createVerifiedOrderInSupabase(params: {
     ? params.promoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32)
     : null;
 
-  let { data, error } = await supabase.rpc('create_verified_order', {
+  const withPromoArgs = {
     ...withProofArgs,
     p_promo_code: cleanPromo || null,
+  };
+
+  let { data, error } = await supabase.rpc('create_verified_order', {
+    ...withPromoArgs,
+    p_use_wallet: Boolean(params.useWallet),
   });
+
+  // Backward-compatible retry if `referrals_and_wallet.sql` hasn't been applied yet (12-arg RPC)
+  if (error && error.message.toLowerCase().includes('create_verified_order')) {
+    const retry12 = await supabase.rpc('create_verified_order', withPromoArgs);
+    data = retry12.data;
+    error = retry12.error;
+  }
 
   // Backward-compatible retry if `promo_codes.sql` hasn't been applied yet (11-arg RPC)
   if (error && error.message.toLowerCase().includes('create_verified_order')) {
@@ -1106,6 +1177,8 @@ export async function createVerifiedOrderInSupabase(params: {
     free_delivery_applied?: boolean;
     promo_code?: string | null;
     discount_amount?: number | null;
+    wallet_used?: number | string | null;
+    remaining_wallet_balance?: number | string | null;
     payment_proof_url?: string | null;
     total: number;
     payment_status: PaymentStatus;
@@ -1124,11 +1197,49 @@ export async function createVerifiedOrderInSupabase(params: {
       freeDeliveryApplied: Boolean(parsed.free_delivery_applied),
       promoCode: parsed.promo_code ?? null,
       discountAmount: parsed.discount_amount != null ? Number(parsed.discount_amount) : 0,
+      walletUsed: parsed.wallet_used != null ? Number(parsed.wallet_used) : 0,
+      remainingWalletBalance:
+        parsed.remaining_wallet_balance != null
+          ? Number(parsed.remaining_wallet_balance)
+          : undefined,
       paymentProofUrl: sanitizeSafeImageUrl(parsed.payment_proof_url) ?? params.paymentProofUrl,
       total: parsed.total,
       paymentStatus: parsed.payment_status,
       status: normalizeOrderStatus(parsed.status),
     },
+  };
+}
+
+/**
+ * Public-safe validation of a referral code during signup (`validate_referral_code` RPC).
+ */
+export async function validateReferralCodeInSupabase(
+  code: string
+): Promise<{ valid: boolean; code?: string; referrerName?: string; message: string }> {
+  if (!supabase) return { valid: false, message: 'Supabase is not connected.' };
+  const clean = code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+  if (clean.length < 4) {
+    return { valid: false, message: 'Enter a valid referral code (e.g. ASHO-A1B2C3).' };
+  }
+
+  const { data, error } = await supabase.rpc('validate_referral_code', { p_code: clean });
+  if (error || !data) {
+    return {
+      valid: false,
+      message: error?.message || 'Unable to verify referral code right now.',
+    };
+  }
+  const parsed = data as {
+    valid?: boolean;
+    code?: string;
+    referrer_name?: string;
+    message?: string;
+  };
+  return {
+    valid: Boolean(parsed.valid),
+    code: parsed.code,
+    referrerName: parsed.referrer_name,
+    message: parsed.message || (parsed.valid ? 'Referral code valid!' : 'Referral code not found.'),
   };
 }
 

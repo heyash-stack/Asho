@@ -109,6 +109,7 @@ interface CheckoutPayload {
   distanceKm?: number | null;
   freeDeliveryApplied?: boolean;
   promoCode?: string | null;
+  useWallet?: boolean;
 }
 
 export interface DeliveryQuote {
@@ -329,6 +330,7 @@ interface AppContextValue {
   isAuthLoading: boolean;
   userProfile: UserProfile | null;
   isRoleLoading: boolean;
+  refreshUserProfile: () => Promise<void>;
   signOutAuth: () => Promise<void>;
   security: SecurityState;
   activeChallenge: TwoStepChallenge | null;
@@ -704,6 +706,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const list = await fetchPromoCodesFromSupabase();
     setPromoCodes(list);
   }, []);
+
+  const refreshUserProfile = useCallback(async () => {
+    if (!authUser) return;
+    const fresh = await fetchMyUserProfile(authUser);
+    if (fresh) setUserProfile(fresh);
+  }, [authUser]);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
     const remote = await fetchOrdersFromSupabase(storeLookup);
@@ -1260,6 +1268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         upiRef: safeUpiRef,
         paymentProofUrl: payload.paymentProofUrl,
         promoCode: payload.promoCode ?? null,
+        useWallet: Boolean(payload.useWallet),
         items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
         customerLat: liveGps?.lat ?? null,
         customerLng: liveGps?.lng ?? null,
@@ -1304,6 +1313,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         freeDeliveryApplied: Boolean(rpcRes.serverOrder.freeDeliveryApplied),
         promoCode: rpcRes.serverOrder.promoCode ?? null,
         discountAmount: rpcRes.serverOrder.discountAmount ?? 0,
+        walletUsed: rpcRes.serverOrder.walletUsed ?? 0,
         total: rpcRes.serverOrder.total,
         etaRange: village.etaRange,
         rider: null,
@@ -1312,6 +1322,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
 
       setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+      if (rpcRes.serverOrder.remainingWalletBalance !== undefined) {
+        setUserProfile((prev) =>
+          prev ? { ...prev, walletBalance: rpcRes.serverOrder!.remainingWalletBalance! } : prev
+        );
+      } else if (payload.useWallet && authUser) {
+        void fetchMyUserProfile(authUser).then((fresh) => {
+          if (fresh) setUserProfile(fresh);
+        });
+      }
       setCart([]);
       setActiveTrackerOrderId(newOrder.id);
 
@@ -2434,6 +2453,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthLoading,
         userProfile,
         isRoleLoading,
+        refreshUserProfile,
         signOutAuth,
         security,
         activeChallenge,

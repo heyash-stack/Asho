@@ -21,6 +21,7 @@ import {
   Star,
   Tag,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -117,6 +118,9 @@ export const CartCheckoutScreen: React.FC = () => {
   const [appliedPromo, setAppliedPromo] = useState<PromoValidationResult | null>(null);
   const [promoError, setPromoError] = useState('');
   const [isApplyingPromo, setIsApplyingPromo] = useState(false);
+
+  // Asho Wallet Redemption State
+  const [useWallet, setUseWallet] = useState(false);
 
   const [isLocatingGps, setIsLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState('');
@@ -259,11 +263,17 @@ export const CartCheckoutScreen: React.FC = () => {
 
   const calculatedDeliveryFee = deliveryQuote ? deliveryQuote.deliveryFee : null;
   const promoDiscount = appliedPromo?.valid ? appliedPromo.discountAmount : 0;
-  const checkoutGrandTotal = Math.max(
+  const availableWalletBalance = authUser ? Math.max(0, Math.floor(userProfile?.walletBalance ?? 0)) : 0;
+  const payableBeforeWallet = Math.max(
     0,
     (calculatedDeliveryFee !== null ? cartSubtotal + calculatedDeliveryFee : cartSubtotal) -
       promoDiscount
   );
+  const walletDeduction =
+    useWallet && availableWalletBalance > 0
+      ? Math.min(availableWalletBalance, payableBeforeWallet)
+      : 0;
+  const checkoutGrandTotal = Math.max(0, payableBeforeWallet - walletDeduction);
 
   // Re-validate applied promo code whenever subtotal, delivery fee, or phone changes
   useEffect(() => {
@@ -534,6 +544,7 @@ export const CartCheckoutScreen: React.FC = () => {
         distanceKm: deliveryQuote?.distanceKm ?? null,
         freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
         promoCode: appliedPromo?.valid ? appliedPromo.code ?? null : null,
+        useWallet: useWallet && walletDeduction > 0,
       });
 
       if (dispatchViaWhatsApp) {
@@ -814,6 +825,38 @@ export const CartCheckoutScreen: React.FC = () => {
             )}
           </div>
 
+          {/* Use Asho Wallet Balance (if logged in & wallet_balance > 0) */}
+          {availableWalletBalance > 0 && (
+            <div className="pt-2 border-t border-[#E8ECF0]">
+              <label className="flex items-center justify-between gap-2.5 rounded-xl bg-[#F0FDF4]/70 border border-green-200 px-3 py-2.5 cursor-pointer">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={useWallet}
+                    onChange={(e) => setUseWallet(e.target.checked)}
+                    className="w-4 h-4 accent-[#15803D] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-bold text-[#111827] flex items-center gap-1">
+                      <Wallet className="w-3.5 h-3.5 text-[#15803D]" />
+                      <span>
+                        {lang === 'hi' ? 'अशो वॉलेट बैलेंस इस्तेमाल करें' : 'Use Asho Wallet Balance'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#15803D]">
+                      {useWallet && walletDeduction > 0
+                        ? `Using ₹${walletDeduction} (Remaining: ₹${availableWalletBalance - walletDeduction})`
+                        : `Available: ₹${availableWalletBalance}`}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[12px] font-bold text-[#15803D] tabular-nums shrink-0">
+                  {useWallet && walletDeduction > 0 ? `-₹${walletDeduction}` : `₹${availableWalletBalance}`}
+                </span>
+              </label>
+            </div>
+          )}
+
           {promoDiscount > 0 && (
             <div className="flex justify-between text-[#15803D] font-semibold">
               <span>
@@ -823,12 +866,21 @@ export const CartCheckoutScreen: React.FC = () => {
             </div>
           )}
 
+          {walletDeduction > 0 && (
+            <div className="flex justify-between text-[#15803D] font-semibold">
+              <span>{lang === 'hi' ? 'वॉलेट बैलेंस उपयोग' : 'Asho Wallet Applied'}</span>
+              <span>-₹{walletDeduction}</span>
+            </div>
+          )}
+
           <div className="pt-2.5 border-t border-[#E8ECF0] flex justify-between text-[15px] font-bold text-[#111827]">
             <span>{lang === 'hi' ? 'कुल देय राशि' : 'To Pay'}</span>
             <span>
               {deliveryQuote
-                ? `₹${checkoutGrandTotal}`
-                : `₹${Math.max(0, cartSubtotal - promoDiscount)} + Delivery`}
+                ? checkoutGrandTotal === 0
+                  ? '₹0 (Paid via Wallet)'
+                  : `₹${checkoutGrandTotal}`
+                : `₹${Math.max(0, cartSubtotal - promoDiscount - walletDeduction)} + Delivery`}
             </span>
           </div>
         </div>

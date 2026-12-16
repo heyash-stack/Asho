@@ -374,6 +374,12 @@ export const OrderTrackerModal: React.FC = () => {
                   <span>-₹{order.discountAmount}</span>
                 </div>
               )}
+              {order.walletUsed != null && order.walletUsed > 0 && (
+                <div className="flex justify-between text-[#15803D] text-[12px] font-semibold">
+                  <span>Asho Wallet Used</span>
+                  <span>-₹{order.walletUsed}</span>
+                </div>
+              )}
               <div className="pt-1.5 border-t border-[#E8ECF0] flex justify-between font-bold text-[#111827]">
                 <span>To Pay</span>
                 <span>₹{order.total}</span>

@@ -2,17 +2,22 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bike,
+  Check,
   ChevronRight,
   Coffee,
+  Copy,
+  Gift,
   Loader2,
   LogOut,
   MapPin,
   Package,
   RefreshCw,
   RotateCcw,
+  Share2,
   ShieldCheck,
   Star,
   UserPlus,
+  Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { OrderStatus } from '../types';
@@ -42,13 +47,17 @@ export const AccountScreen: React.FC = () => {
     authUser,
     isAuthLoading,
     userProfile,
+    refreshUserProfile,
     signOutAuth,
     security,
     clearVerifiedSession,
     openAccountVerification,
+    showToast,
   } = useApp();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isRefreshingWallet, setIsRefreshingWallet] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
   const [reorderingOrderId, setReorderingOrderId] = useState<string | null>(null);
   const [starDrafts, setStarDrafts] = useState<Record<string, number>>({});
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
@@ -112,6 +121,97 @@ export const AccountScreen: React.FC = () => {
           <span className="text-[11px] font-semibold text-[#EA580C]">Change</span>
         </button>
       </section>
+
+      {/* Asho Wallet & Refer-a-Friend Card (when signed in) */}
+      {authUser && userProfile && (
+        <section className="card-surface rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#F0FDF4] text-[#15803D] border border-green-200 flex items-center justify-center shrink-0">
+                <Wallet className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium text-[#6B7280] leading-none">
+                  {lang === 'hi' ? 'अशो वॉलेट बैलेंस' : 'Asho Wallet Balance'}
+                </p>
+                <p className="font-heading text-[20px] font-extrabold text-[#111827] tabular-nums leading-tight mt-0.5">
+                  ₹{Math.floor(userProfile.walletBalance ?? 0)}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                setIsRefreshingWallet(true);
+                await refreshUserProfile();
+                setIsRefreshingWallet(false);
+              }}
+              className="px-2.5 py-1.5 rounded-xl border border-[#E8ECF0] bg-[#F5F7FA] hover:bg-slate-100 text-[11px] font-semibold text-[#6B7280] inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3 h-3 ${isRefreshingWallet ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          {userProfile.referralCode && (
+            <div className="rounded-xl bg-[#FFF7ED] border border-orange-200/80 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Gift className="w-4 h-4 text-[#EA580C]" />
+                  <span className="text-[12px] font-bold text-[#9A3412]">
+                    {lang === 'hi' ? 'रेफर करें और ₹20 कमाएँ' : 'Refer & Earn ₹20 Each'}
+                  </span>
+                </div>
+                <span className="font-mono text-[12px] font-extrabold text-[#111827] bg-white px-2.5 py-0.5 rounded-lg border border-orange-200">
+                  {userProfile.referralCode}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#7C2D12] leading-snug">
+                {lang === 'hi'
+                  ? 'अपने दोस्त के साथ कोड शेयर करें — उनके पहले डिलीवर ऑर्डर पर दोनों को ₹20 वॉलेट कैश मिलेगा।'
+                  : 'Share your code with friends — both of you get ₹20 wallet credit automatically when their 1st order is delivered.'}
+              </p>
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(userProfile.referralCode || '');
+                      setCopiedRef(true);
+                      showToast(`Referral code ${userProfile.referralCode} copied!`);
+                      setTimeout(() => setCopiedRef(false), 2000);
+                    } catch {
+                      showToast('Copy failed');
+                    }
+                  }}
+                  className="py-2 px-3 rounded-xl bg-white border border-orange-200 hover:bg-orange-50 text-[#111827] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  {copiedRef ? (
+                    <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[#EA580C]" />
+                  )}
+                  <span>{copiedRef ? 'Copied!' : 'Copy Code'}</span>
+                </button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `Order fresh chai, momos & snacks on Asho! Sign up with my referral code *${userProfile.referralCode}* and we both get ₹20 wallet cash on your first delivered order: ${
+                      typeof window !== 'undefined' ? window.location.origin : ''
+                    }/?ref=${userProfile.referralCode}`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </a>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Live My Orders Section */}
       <section className="space-y-3">

@@ -30,6 +30,9 @@ export interface UserProfile {
   deliveryPartnerId?: string | null;
   codEnabled: boolean;
   freeDeliveryEnabled: boolean;
+  referralCode?: string | null;
+  referredBy?: string | null;
+  walletBalance: number;
   createdAt?: string;
 }
 
@@ -268,6 +271,7 @@ export interface Order {
   freeDeliveryApplied?: boolean;
   promoCode?: string | null;
   discountAmount?: number;
+  walletUsed?: number;
   total: number;
   etaRange: string;
   rider?: {

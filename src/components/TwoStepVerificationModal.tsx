@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Gift,
   Loader2,
   Lock,
   Mail,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { validateReferralCodeInSupabase } from '../lib/supabaseService';
 import { isValidIndianPhone, sanitizePhone, sanitizeText } from '../utils/sanitize';
 
 function formatAuthError(rawMessage: string): string {
@@ -49,6 +51,8 @@ export const TwoStepVerificationModal: React.FC = () => {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [referralCode, setReferralCode] = useState('');
+  const [referralHint, setReferralHint] = useState('');
 
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,11 +61,17 @@ export const TwoStepVerificationModal: React.FC = () => {
 
   useEffect(() => {
     if (!activeChallenge) return;
-    setEmailMode('signin');
+    const urlRef =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('ref')?.trim().toUpperCase() || ''
+        : '';
+    setEmailMode(urlRef ? 'signup' : 'signin');
     setStep('input');
     setFullName(savedCustomer.name || '');
     setPhone(sanitizePhone(activeChallenge.phone || savedCustomer.phone || ''));
     setPassword('');
+    setReferralCode(urlRef.replace(/[^A-Z0-9_-]/g, '').slice(0, 24));
+    setReferralHint('');
     setError('');
     setInfoMsg('');
     setIsBusy(false);
@@ -140,6 +150,18 @@ export const TwoStepVerificationModal: React.FC = () => {
           return;
         }
 
+        let verifiedReferralCode: string | null = null;
+        const cleanRef = referralCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        if (cleanRef) {
+          const check = await validateReferralCodeInSupabase(cleanRef);
+          if (!check.valid) {
+            setError(check.message || 'Invalid referral code.');
+            return;
+          }
+          verifiedReferralCode = check.code || cleanRef;
+          setReferralHint(check.message);
+        }
+
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
@@ -147,6 +169,7 @@ export const TwoStepVerificationModal: React.FC = () => {
             data: {
               full_name: cleanName,
               ...(cleanPhone.length === 10 ? { phone: cleanPhone } : {}),
+              ...(verifiedReferralCode ? { referred_by_code: verifiedReferralCode } : {}),
             },
           },
         });
@@ -327,6 +350,38 @@ export const TwoStepVerificationModal: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {emailMode === 'signup' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#6B7280] mb-1">
+                    {lang === 'hi'
+                      ? 'रेफरल कोड (वैकल्पिक — ₹20 वॉलेट बोनस)'
+                      : 'Referral Code (Optional — Earn ₹20 Wallet Cash)'}
+                  </label>
+                  <div className="relative">
+                    <Gift className="w-4 h-4 text-[#EA580C] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={referralCode}
+                      onChange={(e) => {
+                        setReferralCode(
+                          e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24)
+                        );
+                        setReferralHint('');
+                        setError('');
+                      }}
+                      placeholder="ASHO-A1B2C3"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E8ECF0] text-[13px] font-mono font-semibold uppercase text-[#111827] focus:outline-none focus:border-[#EA580C]"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#6B7280] mt-1">
+                    {referralHint ||
+                      (lang === 'hi'
+                        ? 'पहले डिलीवर ऑर्डर पर आपको और आपके दोस्त दोनों को ₹20 वॉलेट कैश मिलेगा!'
+                        : 'Both you & your friend get ₹20 in Asho Wallet after your 1st delivered order.')}
+                  </p>
+                </div>
+              )}
 
               {infoMsg && (
                 <p className="text-[12px] font-medium text-[#15803D] bg-[#F0FDF4] border border-green-200 px-3 py-2 rounded-xl">
