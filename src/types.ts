@@ -7,6 +7,19 @@ export interface Coordinates {
   lng: number;
 }
 
+export interface UserAddress {
+  id: string;
+  userId: string;
+  villageName: string;
+  landmark: string;
+  instructions?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  isDefault: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface UserProfile {
   id: string;
   email?: string | null;

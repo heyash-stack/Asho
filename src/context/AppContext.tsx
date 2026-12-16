@@ -21,6 +21,7 @@ import {
   Store,
   TwoStepChallenge,
   TwoStepPurpose,
+  UserAddress,
   UserProfile,
   Village,
 } from '../types';
@@ -40,16 +41,20 @@ import {
   DbOrderRow,
   deleteDeliveryPartnerInSupabase,
   deleteProductInSupabase,
+  deleteUserAddressInSupabase,
   deliveryPartnerUpdateOrderInSupabase,
   fetchCafeMvpData,
   fetchMyUserProfile,
   fetchOrderByIdFromSupabase,
   fetchOrdersFromSupabase,
+  fetchUserAddressesFromSupabase,
   isChahaChillumCafe,
   mapDbOrderRow,
   normalizeOrderStatus,
   reviewPartnerRegistrationInSupabase,
+  saveUserAddressInSupabase,
   setCustomerDefaulterInSupabase,
+  setDefaultUserAddressInSupabase,
   submitCustomerRatingInSupabase,
   submitDeliveryBoyRatingInSupabase,
   submitPartnerRegistrationInSupabase,
@@ -247,6 +252,20 @@ interface AppContextValue {
     landmark?: string;
   }) => void;
 
+  // Saved Landmark Addresses (`public.user_addresses`)
+  userAddresses: UserAddress[];
+  isLoadingAddresses: boolean;
+  saveUserAddress: (params: {
+    villageName: string;
+    landmark: string;
+    instructions?: string;
+    lat?: number | null;
+    lng?: number | null;
+    isDefault?: boolean;
+  }) => Promise<{ ok: boolean; data?: UserAddress; errorMessage?: string }>;
+  setDefaultUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
+  deleteUserAddress: (addressId: string) => Promise<{ ok: boolean; errorMessage?: string }>;
+
   // 2-Step Verification & Supabase Auth + DB RBAC
   authUser: User | null;
   isAuthLoading: boolean;
@@ -334,6 +353,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [deliveryPartners, setDeliveryPartners] = useState<DeliveryPartner[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
+  const [userAddresses, setUserAddresses] = useState<UserAddress[]>([]);
+  const [isLoadingAddresses, setIsLoadingAddresses] = useState<boolean>(false);
   const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -578,6 +599,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
     };
   }, [authUser?.id, userProfile?.role, hydrateFromSupabase]);
+
+  // Load saved landmark addresses from `public.user_addresses` for the signed-in user
+  useEffect(() => {
+    if (!supabase || !authUser?.id) {
+      setUserAddresses([]);
+      setIsLoadingAddresses(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingAddresses(true);
+    void fetchUserAddressesFromSupabase(authUser.id).then((list) => {
+      if (cancelled) return;
+      setUserAddresses(list);
+      setIsLoadingAddresses(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser?.id]);
 
   const refreshAdminData = useCallback(async () => {
     await hydrateFromSupabase();
@@ -1736,6 +1778,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  // Saved Landmark Addresses (`public.user_addresses`)
+  const saveUserAddress = async (params: {
+    villageName: string;
+    landmark: string;
+    instructions?: string;
+    lat?: number | null;
+    lng?: number | null;
+    isDefault?: boolean;
+  }): Promise<{ ok: boolean; data?: UserAddress; errorMessage?: string }> => {
+    if (!supabase) {
+      const msg = 'Supabase is not connected.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+    if (!authUser?.id) {
+      const msg = 'Please sign in to save delivery addresses.';
+      showToast(msg);
+      return { ok: false, errorMessage: msg };
+    }
+
+    const shouldBeDefault = params.isDefault ?? userAddresses.length === 0;
+    const res = await saveUserAddressInSupabase({
+      userId: authUser.id,
+      villageName: params.villageName,
+      landmark: params.landmark,
+      instructions: params.instructions,
+      lat: params.lat,
+      lng: params.lng,
+      isDefault: shouldBeDefault,
+    });
+
+    if (!res.ok || !res.data) {
+      showToast(res.errorMessage || 'Could not save address.');
+      return { ok: false, errorMessage: res.errorMessage };
+    }
+
+    const saved = res.data;
+    setUserAddresses((prev) => {
+      const updated = saved.isDefault
+        ? prev.map((a) => ({ ...a, isDefault: false }))
+        : prev;
+      return saved.isDefault ? [saved, ...updated] : [saved, ...updated].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+    });
+    showToast(lang === 'hi' ? 'पता सुरक्षित हो गया!' : 'Address saved!');
+    return { ok: true, data: saved };
+  };
+
+  const setDefaultUserAddress = async (
+    addressId: string
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase || !authUser?.id) {
+      return { ok: false, errorMessage: 'Please sign in first.' };
+    }
+    const res = await setDefaultUserAddressInSupabase(authUser.id, addressId);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to set default address.');
+      return res;
+    }
+    setUserAddresses((prev) =>
+      prev
+        .map((a) => ({ ...a, isDefault: a.id === addressId }))
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+    );
+    showToast(lang === 'hi' ? 'डिफ़ॉल्ट पता अपडेट हुआ' : 'Default address updated');
+    return { ok: true };
+  };
+
+  const deleteUserAddress = async (
+    addressId: string
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase || !authUser?.id) {
+      return { ok: false, errorMessage: 'Please sign in first.' };
+    }
+    const res = await deleteUserAddressInSupabase(addressId);
+    if (!res.ok) {
+      showToast(res.errorMessage || 'Failed to delete address.');
+      return res;
+    }
+    setUserAddresses((prev) => prev.filter((a) => a.id !== addressId));
+    showToast(lang === 'hi' ? 'पता हटाया गया' : 'Saved address deleted');
+    return { ok: true };
+  };
+
   // 2-Step Auth helpers
   const isPhoneVerified = (phone: string) => {
     const clean = phone.replace(/\D/g, '');
@@ -1778,6 +1903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomers([]);
     setCustomerRatings([]);
     setUserProfiles([]);
+    setUserAddresses([]);
     setPartnerRegistrations([]);
     setOrders([]);
     setSecurity((prev) => ({ ...prev, verifiedPhone: null, verifiedAt: null }));
@@ -1893,6 +2019,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast,
         savedCustomer,
         updateSavedCustomerProfile,
+        userAddresses,
+        isLoadingAddresses,
+        saveUserAddress,
+        setDefaultUserAddress,
+        deleteUserAddress,
         authUser,
         isAuthLoading,
         userProfile,

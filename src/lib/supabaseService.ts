@@ -14,6 +14,7 @@ import {
   PaymentStatus,
   Product,
   Store,
+  UserAddress,
   UserProfile,
   UserRole,
   Village,
@@ -1499,5 +1500,150 @@ export async function reviewPartnerRegistrationInSupabase(params: {
     p_admin_note: params.adminNote ? sanitizeText(params.adminNote, 240) : null,
   });
 
+  return { ok: !error, errorMessage: error?.message };
+}
+
+interface DbUserAddressRow {
+  id: string;
+  user_id: string;
+  village_name: string;
+  landmark: string;
+  instructions?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  is_default: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+function mapUserAddressRow(row: DbUserAddressRow): UserAddress {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    villageName: row.village_name,
+    landmark: row.landmark,
+    instructions: row.instructions ?? null,
+    lat: row.lat ?? null,
+    lng: row.lng ?? null,
+    isDefault: Boolean(row.is_default),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Fetches all saved landmark addresses for the authenticated user from `public.user_addresses`.
+ */
+export async function fetchUserAddressesFromSupabase(userId: string): Promise<UserAddress[]> {
+  if (!supabase || !userId) return [];
+
+  const { data, error } = await supabase
+    .from('user_addresses')
+    .select('id, user_id, village_name, landmark, instructions, lat, lng, is_default, created_at, updated_at')
+    .eq('user_id', userId)
+    .order('is_default', { ascending: false })
+    .order('created_at', { ascending: false });
+
+  if (error || !data) {
+    if (error) console.warn('fetchUserAddressesFromSupabase failed:', error.message);
+    return [];
+  }
+
+  return (data as DbUserAddressRow[]).map(mapUserAddressRow);
+}
+
+/**
+ * Inserts a new saved landmark address into `public.user_addresses` (RLS enforces `user_id = auth.uid()`).
+ */
+export async function saveUserAddressInSupabase(params: {
+  userId: string;
+  villageName: string;
+  landmark: string;
+  instructions?: string;
+  lat?: number | null;
+  lng?: number | null;
+  isDefault?: boolean;
+}): Promise<{ ok: boolean; data?: UserAddress; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const cleanVillage = sanitizeText(params.villageName, 80);
+  const cleanLandmark = sanitizeText(params.landmark, 160);
+  const cleanInstructions = params.instructions ? sanitizeText(params.instructions, 200) : null;
+  if (!cleanVillage || cleanLandmark.length < 3) {
+    return { ok: false, errorMessage: 'Village name and landmark (min 3 chars) are required.' };
+  }
+
+  const validLat =
+    params.lat != null && Number.isFinite(params.lat) && params.lat >= -90 && params.lat <= 90
+      ? Number(params.lat.toFixed(6))
+      : null;
+  const validLng =
+    params.lng != null && Number.isFinite(params.lng) && params.lng >= -180 && params.lng <= 180
+      ? Number(params.lng.toFixed(6))
+      : null;
+
+  if (params.isDefault) {
+    await supabase
+      .from('user_addresses')
+      .update({ is_default: false, updated_at: new Date().toISOString() })
+      .eq('user_id', params.userId)
+      .eq('is_default', true);
+  }
+
+  const { data, error } = await supabase
+    .from('user_addresses')
+    .insert({
+      user_id: params.userId,
+      village_name: cleanVillage,
+      landmark: cleanLandmark,
+      instructions: cleanInstructions || null,
+      lat: validLat,
+      lng: validLng,
+      is_default: Boolean(params.isDefault),
+    })
+    .select('id, user_id, village_name, landmark, instructions, lat, lng, is_default, created_at, updated_at')
+    .maybeSingle();
+
+  if (error || !data) {
+    return { ok: false, errorMessage: error?.message || 'Could not save address.' };
+  }
+
+  return { ok: true, data: mapUserAddressRow(data as DbUserAddressRow) };
+}
+
+/**
+ * Marks one saved address as default for the authenticated user in `public.user_addresses`.
+ */
+export async function setDefaultUserAddressInSupabase(
+  userId: string,
+  addressId: string
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  await supabase
+    .from('user_addresses')
+    .update({ is_default: false, updated_at: new Date().toISOString() })
+    .eq('user_id', userId)
+    .neq('id', addressId)
+    .eq('is_default', true);
+
+  const { error } = await supabase
+    .from('user_addresses')
+    .update({ is_default: true, updated_at: new Date().toISOString() })
+    .eq('id', addressId)
+    .eq('user_id', userId);
+
+  return { ok: !error, errorMessage: error?.message };
+}
+
+/**
+ * Deletes a saved address from `public.user_addresses` (RLS enforces `user_id = auth.uid()`).
+ */
+export async function deleteUserAddressInSupabase(
+  addressId: string
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not connected.' };
+
+  const { error } = await supabase.from('user_addresses').delete().eq('id', addressId);
   return { ok: !error, errorMessage: error?.message };
 }

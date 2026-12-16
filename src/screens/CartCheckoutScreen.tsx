@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
+  Bookmark,
   Camera,
   Check,
   Clock,
@@ -17,12 +18,21 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEFAULT_DISPATCH_WHATSAPP } from '../data/locations';
 import { uploadPaymentProof } from '../lib/supabaseService';
-import { CustomerProfile, Order, PaymentMode, PaymentStatus, Product } from '../types';
+import {
+  CustomerProfile,
+  Order,
+  PaymentMode,
+  PaymentStatus,
+  Product,
+  UserAddress,
+} from '../types';
 import { buildWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/whatsapp';
 import {
   buildUpiAppDeepLinks,
@@ -59,6 +69,11 @@ export const CartCheckoutScreen: React.FC = () => {
     decrementCart,
     cartSubtotal,
     savedCustomer,
+    userAddresses,
+    isLoadingAddresses,
+    saveUserAddress,
+    setDefaultUserAddress,
+    deleteUserAddress,
     placeCartOrder,
     isSubmittingOrder,
     showToast,
@@ -72,6 +87,14 @@ export const CartCheckoutScreen: React.FC = () => {
     hasChosenVillage ? selectedVillageId : ''
   );
   const [landmark, setLandmark] = useState(savedCustomer.landmark);
+  const [instructions, setInstructions] = useState('');
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [saveForFuture, setSaveForFuture] = useState<boolean>(false);
+  const [makeDefaultAddress, setMakeDefaultAddress] = useState<boolean>(false);
+  const [isSavingAddress, setIsSavingAddress] = useState<boolean>(false);
+  const [deletingAddressId, setDeletingAddressId] = useState<string | null>(null);
+  const [addressActionError, setAddressActionError] = useState<string>('');
+  const hasAutoAppliedAddressRef = useRef(false);
 
   // COD is disabled by default; default payment mode is strictly UPI
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('upi');
@@ -96,10 +119,61 @@ export const CartCheckoutScreen: React.FC = () => {
 
   // Sync checkout village if user selects one via TopBar modal
   useEffect(() => {
-    if (hasChosenVillage && selectedVillageId) {
+    if (hasChosenVillage && selectedVillageId && !selectedAddressId) {
       setCheckoutVillageId(selectedVillageId);
     }
-  }, [hasChosenVillage, selectedVillageId]);
+  }, [hasChosenVillage, selectedVillageId, selectedAddressId]);
+
+  const applySavedAddress = useCallback(
+    (addr: UserAddress) => {
+      setSelectedAddressId(addr.id);
+      setAddressActionError('');
+
+      const normTarget = addr.villageName.trim().toLowerCase();
+      const matchedVillage = locations.find(
+        (v) =>
+          v.id.toLowerCase() === normTarget ||
+          v.name.en.trim().toLowerCase() === normTarget ||
+          v.name.hi.trim().toLowerCase() === normTarget
+      );
+      if (matchedVillage) {
+        setCheckoutVillageId(matchedVillage.id);
+      }
+
+      setLandmark(addr.landmark);
+      setInstructions(addr.instructions ?? '');
+
+      if (addr.lat != null && addr.lng != null) {
+        setCustomerGpsCoords({ lat: addr.lat, lng: addr.lng });
+        setGpsAccuracyMeters(null);
+        setGpsErrorMsg('');
+        setGpsStatusMsg(
+          `Saved GPS pin (${addr.lat.toFixed(5)}, ${addr.lng.toFixed(5)})`
+        );
+      }
+
+      setSaveForFuture(false);
+      setMakeDefaultAddress(false);
+    },
+    [locations, setCustomerGpsCoords]
+  );
+
+  // Auto-select default saved address once on load for signed-in returning customers
+  useEffect(() => {
+    if (!authUser?.id) {
+      hasAutoAppliedAddressRef.current = false;
+      setSelectedAddressId(null);
+      return;
+    }
+    if (isLoadingAddresses || hasAutoAppliedAddressRef.current) return;
+    if (userAddresses.length === 0) return;
+
+    const preferred = userAddresses.find((a) => a.isDefault) ?? userAddresses[0];
+    if (preferred) {
+      hasAutoAppliedAddressRef.current = true;
+      applySavedAddress(preferred);
+    }
+  }, [authUser?.id, isLoadingAddresses, userAddresses, applySavedAddress]);
 
   const selectedVillageObj = useMemo(
     () => (checkoutVillageId ? locations.find((v) => v.id === checkoutVillageId) ?? null : null),
@@ -182,6 +256,7 @@ export const CartCheckoutScreen: React.FC = () => {
   const cleanName = sanitizeText(customerName, 80);
   const cleanPhone = sanitizePhone(customerPhone);
   const cleanLandmark = sanitizeText(landmark, 160);
+  const cleanInstructions = sanitizeText(instructions, 200);
 
   const missingDeliveryFields = useMemo(() => {
     const missing: string[] = [];
@@ -362,11 +437,27 @@ export const CartCheckoutScreen: React.FC = () => {
         }
       }
 
+      if (authUser && !selectedAddressId && saveForFuture && selectedVillageObj && cleanLandmark.length >= 3) {
+        await saveUserAddress({
+          villageName: selectedVillageObj.name.en,
+          landmark: cleanLandmark,
+          instructions: cleanInstructions || undefined,
+          lat: customerGpsCoords?.lat ?? null,
+          lng: customerGpsCoords?.lng ?? null,
+          isDefault: makeDefaultAddress || userAddresses.length === 0,
+        });
+      }
+
+      const combinedLandmark = sanitizeText(
+        cleanInstructions ? `${cleanLandmark} (${cleanInstructions})` : cleanLandmark,
+        160
+      );
+
       const placed: Order = await placeCartOrder({
         customerName: cleanName,
         customerPhone: cleanPhone,
         villageId: checkoutVillageId,
-        landmark: cleanLandmark,
+        landmark: combinedLandmark,
         paymentMode: isCodEnabledForUser ? paymentMode : 'upi',
         paymentStatus: resolvedPaymentStatus,
         upiRef: paymentMode === 'upi' ? sanitizeUpiRef(upiRef) || undefined : undefined,
@@ -424,6 +515,73 @@ export const CartCheckoutScreen: React.FC = () => {
 
     setError('');
     void finalizeOrder(dispatchViaWhatsApp);
+  };
+
+  const handleSaveCurrentAddress = async () => {
+    setAddressActionError('');
+    if (!authUser) {
+      openAccountVerification();
+      return;
+    }
+    if (!selectedVillageObj) {
+      setAddressActionError(
+        lang === 'hi' ? 'कृपया पहले अपना गाँव / क्षेत्र चुनें।' : 'Please select your Village / Area first.'
+      );
+      return;
+    }
+    if (cleanLandmark.length < 3) {
+      setAddressActionError(
+        lang === 'hi'
+          ? 'कृपया पता / नज़दीकी पहचान (कम से कम 3 अक्षर) दर्ज करें।'
+          : 'Please enter a Landmark / Address (at least 3 characters).'
+      );
+      return;
+    }
+
+    setIsSavingAddress(true);
+    try {
+      const res = await saveUserAddress({
+        villageName: selectedVillageObj.name.en,
+        landmark: cleanLandmark,
+        instructions: cleanInstructions || undefined,
+        lat: customerGpsCoords?.lat ?? null,
+        lng: customerGpsCoords?.lng ?? null,
+        isDefault: makeDefaultAddress || userAddresses.length === 0,
+      });
+      if (!res.ok) {
+        setAddressActionError(res.errorMessage || 'Could not save address.');
+        return;
+      }
+      if (res.data) {
+        setSelectedAddressId(res.data.id);
+        setSaveForFuture(false);
+        setMakeDefaultAddress(false);
+      }
+    } finally {
+      setIsSavingAddress(false);
+    }
+  };
+
+  const handleDeleteSavedAddress = async (addressId: string) => {
+    setDeletingAddressId(addressId);
+    setAddressActionError('');
+    try {
+      const res = await deleteUserAddress(addressId);
+      if (res.ok && selectedAddressId === addressId) {
+        setSelectedAddressId(null);
+      }
+    } finally {
+      setDeletingAddressId(null);
+    }
+  };
+
+  const handleStartNewAddress = () => {
+    setSelectedAddressId(null);
+    setLandmark('');
+    setInstructions('');
+    setSaveForFuture(true);
+    setMakeDefaultAddress(userAddresses.length === 0);
+    setAddressActionError('');
   };
 
   return (
@@ -565,6 +723,145 @@ export const CartCheckoutScreen: React.FC = () => {
           )}
         </div>
 
+        {/* Saved Landmark Addresses Picker (`public.user_addresses`) */}
+        <div className="rounded-xl bg-[#F5F7FA] border border-[#E8ECF0] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[12px] font-bold text-[#111827] flex items-center gap-1.5">
+              <Bookmark className="w-3.5 h-3.5 text-[#EA580C]" />
+              <span>
+                {lang === 'hi' ? 'सुरक्षित पते' : 'Saved Addresses'}
+                {authUser ? ` (${userAddresses.length})` : ''}
+              </span>
+            </p>
+            {authUser && userAddresses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleStartNewAddress}
+                className="text-[11px] font-semibold text-[#EA580C] hover:text-[#C2410C] inline-flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{lang === 'hi' ? 'नया पता जोड़ें' : 'Add New'}</span>
+              </button>
+            )}
+          </div>
+
+          {!authUser ? (
+            <div className="flex items-center justify-between gap-2 bg-white rounded-xl border border-[#E8ECF0] px-3 py-2">
+              <p className="text-[11px] text-[#6B7280]">
+                {lang === 'hi'
+                  ? 'अपने पते सेव करने और दोबारा इस्तेमाल करने के लिए साइन इन करें।'
+                  : 'Sign in to save & reuse multiple landmark addresses.'}
+              </p>
+              <button
+                type="button"
+                onClick={openAccountVerification}
+                className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#111827] hover:bg-slate-800 text-white text-[11px] font-semibold"
+              >
+                {lang === 'hi' ? 'साइन इन' : 'Sign In'}
+              </button>
+            </div>
+          ) : isLoadingAddresses ? (
+            <div className="flex items-center gap-2 text-[11px] text-[#6B7280] py-1">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA580C]" />
+              <span>Loading saved addresses...</span>
+            </div>
+          ) : userAddresses.length === 0 ? (
+            <p className="text-[11px] text-[#6B7280]">
+              {lang === 'hi'
+                ? 'अभी कोई पता सेव नहीं है। नीचे विवरण भरकर सेव करें ताकि हर बार दोबारा न लिखना पड़े।'
+                : 'No saved addresses yet. Fill in your landmark below and tap "Save Address" to reuse on future orders.'}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {userAddresses.map((addr) => {
+                const isSelected = selectedAddressId === addr.id;
+                const isDeleting = deletingAddressId === addr.id;
+                return (
+                  <div
+                    key={addr.id}
+                    className={`rounded-xl border bg-white p-2.5 transition ${
+                      isSelected
+                        ? 'border-[#15803D] ring-1 ring-[#15803D]/20 bg-[#F0FDF4]/30'
+                        : 'border-[#E8ECF0] hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => applySavedAddress(addr)}
+                        className="flex-1 min-w-0 text-left flex items-start gap-2.5"
+                      >
+                        <span
+                          className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'border-[#15803D] bg-[#15803D] text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-2.5 h-2.5" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[12px] font-bold text-[#111827] truncate">
+                              {addr.villageName}
+                            </span>
+                            {addr.isDefault && (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[#F0FDF4] text-[#15803D] border border-green-200">
+                                Default
+                              </span>
+                            )}
+                            {addr.lat != null && addr.lng != null && (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] border border-orange-200/70">
+                                GPS Saved
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[12px] text-[#374151] mt-0.5 leading-snug">
+                            {addr.landmark}
+                          </p>
+                          {addr.instructions && (
+                            <p className="text-[11px] text-[#6B7280] mt-0.5 italic">
+                              Note: {addr.instructions}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!addr.isDefault && (
+                          <button
+                            type="button"
+                            onClick={() => void setDefaultUserAddress(addr.id)}
+                            title="Set as default address"
+                            className="p-1.5 rounded-lg border border-[#E8ECF0] bg-white hover:bg-[#FFF7ED] text-[#6B7280] hover:text-[#EA580C] transition"
+                            aria-label="Set as default address"
+                          >
+                            <Star className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => void handleDeleteSavedAddress(addr.id)}
+                          title="Delete saved address"
+                          aria-label="Delete saved address"
+                          className="p-1.5 rounded-lg border border-[#E8ECF0] bg-white hover:bg-[#FEF2F2] text-[#6B7280] hover:text-[#DC2626] disabled:opacity-50 transition"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
@@ -616,6 +913,7 @@ export const CartCheckoutScreen: React.FC = () => {
               onChange={(e) => {
                 const nextId = e.target.value;
                 setCheckoutVillageId(nextId);
+                setSelectedAddressId(null);
                 if (nextId) selectVillage(nextId);
               }}
               className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] font-medium text-[#111827] focus:outline-none focus:border-[#EA580C]"
@@ -639,11 +937,36 @@ export const CartCheckoutScreen: React.FC = () => {
               type="text"
               required
               value={landmark}
-              onChange={(e) => setLandmark(e.target.value)}
+              onChange={(e) => {
+                setLandmark(e.target.value);
+                setSelectedAddressId(null);
+              }}
               placeholder={lang === 'hi' ? 'मेन रोड, मंदिर के पास' : 'House no., Near Mandir, Road'}
               className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-[12px] font-medium text-[#6B7280] mb-1">
+            {lang === 'hi'
+              ? 'डिलीवरी निर्देश (वैकल्पिक)'
+              : 'Delivery Instructions (Optional)'}
+          </label>
+          <input
+            type="text"
+            value={instructions}
+            onChange={(e) => {
+              setInstructions(e.target.value);
+              setSelectedAddressId(null);
+            }}
+            placeholder={
+              lang === 'hi'
+                ? 'जैसे: पहुँचने पर कॉल करें, हरे गेट के पास'
+                : 'e.g., Call on arrival, near green gate, 2nd house'
+            }
+            className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2.5 text-[13px] text-[#111827] focus:outline-none focus:border-[#EA580C]"
+          />
         </div>
 
         {/* Required Share Live Location Button (Captures exact lat/lng for ₹10/km fee & Rider Maps) */}
@@ -745,6 +1068,58 @@ export const CartCheckoutScreen: React.FC = () => {
             <p className="text-[11px] text-[#15803D] font-medium">{gpsStatusMsg}</p>
           )}
         </div>
+
+        {/* Save Address Controls (for signed-in users entering a new/modified landmark address) */}
+        {authUser && !selectedAddressId && (
+          <div className="pt-2 border-t border-[#E8ECF0] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#111827] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveForFuture}
+                    onChange={(e) => setSaveForFuture(e.target.checked)}
+                    className="rounded border-slate-300 text-[#15803D] focus:ring-[#15803D]"
+                  />
+                  <span>
+                    {lang === 'hi' ? 'ऑर्डर पर यह पता सेव करें' : 'Save for future orders'}
+                  </span>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6B7280] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={makeDefaultAddress || userAddresses.length === 0}
+                    disabled={userAddresses.length === 0}
+                    onChange={(e) => setMakeDefaultAddress(e.target.checked)}
+                    className="rounded border-slate-300 text-[#EA580C] focus:ring-[#EA580C]"
+                  />
+                  <span>{lang === 'hi' ? 'डिफ़ॉल्ट बनाएं' : 'Set as default'}</span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                disabled={isSavingAddress || !checkoutVillageId || cleanLandmark.length < 3}
+                onClick={() => void handleSaveCurrentAddress()}
+                className="px-3 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 disabled:opacity-45 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition"
+              >
+                {isSavingAddress ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Bookmark className="w-3 h-3" />
+                )}
+                <span>{lang === 'hi' ? 'पता सेव करें' : 'Save Address'}</span>
+              </button>
+            </div>
+
+            {addressActionError && (
+              <p className="text-[11px] text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
+                {addressActionError}
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Payment Method Card (Admin-Controlled COD + Always-Visible UPI QR + Direct UPI App Buttons) */}
