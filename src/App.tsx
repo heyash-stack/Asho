@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
@@ -26,13 +27,75 @@ const ScrollToTop: React.FC = () => {
 };
 
 const AppShell: React.FC = () => {
-  const { toast } = useApp();
+  const {
+    toast,
+    authUser,
+    isAuthLoading,
+    activeChallenge,
+    openAccountVerification,
+    closeTwoStepChallenge,
+  } = useApp();
   const { pathname } = useLocation();
+  const hasAutoPromptedRef = useRef(false);
+  const prevAuthUserIdRef = useRef<string | null>(null);
 
   const isOpsPanel =
     pathname.startsWith('/shop') ||
     pathname.startsWith('/delivery') ||
     pathname.startsWith('/admin');
+
+  // Auto-open centered Login/Signup OTP modal on initial load ONLY after getSession() resolves
+  // and ONLY if no valid session exists (prevents flash for returning logged-in users).
+  useEffect(() => {
+    if (isAuthLoading) return;
+
+    const prevId = prevAuthUserIdRef.current;
+    const currId = authUser?.id ?? null;
+
+    if (currId) {
+      hasAutoPromptedRef.current = true;
+      // If user transitioned from logged-out -> logged-in externally (e.g. another tab), close any auto-opened prompt
+      if (!prevId && activeChallenge?.purpose === 'account') {
+        closeTwoStepChallenge();
+      }
+      prevAuthUserIdRef.current = currId;
+      return;
+    }
+
+    // If user explicitly signed out, allow auto-prompt again
+    if (prevId) {
+      prevAuthUserIdRef.current = null;
+      hasAutoPromptedRef.current = false;
+    }
+
+    if (pathname.startsWith('/register') || isOpsPanel) return;
+
+    if (!hasAutoPromptedRef.current && !activeChallenge) {
+      hasAutoPromptedRef.current = true;
+      openAccountVerification();
+    }
+  }, [
+    isAuthLoading,
+    authUser?.id,
+    activeChallenge,
+    pathname,
+    isOpsPanel,
+    openAccountVerification,
+    closeTwoStepChallenge,
+  ]);
+
+  // Keep a clean initial loader while Supabase `getSession()` is resolving so the login modal never flashes
+  if (isAuthLoading) {
+    return (
+      <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center px-4">
+        <div className="card-surface rounded-2xl px-6 py-7 text-center space-y-2.5 max-w-xs w-full">
+          <Loader2 className="w-6 h-6 text-[#EA580C] animate-spin mx-auto" />
+          <p className="font-heading text-[14px] font-bold text-[#111827]">Loading Asho...</p>
+          <p className="text-[11px] text-[#6B7280]">Checking your session</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] flex justify-center">

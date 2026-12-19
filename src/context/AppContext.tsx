@@ -2292,7 +2292,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveChallenge(challenge);
   };
 
-  const closeTwoStepChallenge = () => setActiveChallenge(null);
+  const closeTwoStepChallenge = useCallback(() => setActiveChallenge(null), []);
 
   const completeTwoStepVerification = (verifiedIdentifier: string) => {
     const callback = activeChallenge?.onSuccess;
@@ -2344,15 +2344,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(pin ? '4-digit Security PIN saved!' : 'Security PIN removed.');
   };
 
-  const openAccountVerification = () => {
+  const openAccountVerification = useCallback(() => {
     const purpose: TwoStepPurpose = 'account';
-    requestTwoStepVerification({
+    setActiveChallenge({
       phone: security.verifiedPhone || savedCustomer.phone || '',
       purpose,
       allowEditPhone: true,
-      onSuccess: () => { },
+      onSuccess: () => {},
     });
-  };
+  }, [security.verifiedPhone, savedCustomer.phone]);
 
   return (
     <AppContext.Provider

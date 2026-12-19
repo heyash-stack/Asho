@@ -496,8 +496,8 @@ export const TwoStepVerificationModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111827]/50 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="w-full max-w-[440px] bg-white rounded-t-3xl sm:rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/55 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-[430px] bg-white rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden max-h-[90vh] flex flex-col">
         {/* Clean White Header */}
         <div className="bg-white border-b border-[#E8ECF0] px-5 py-4 relative shrink-0">
           <button
@@ -722,6 +722,14 @@ export const TwoStepVerificationModal: React.FC = () => {
                     ? '6-अंकीय OTP भेजें'
                     : 'Send 6-Digit OTP'}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={closeTwoStepChallenge}
+                className="w-full py-2 text-[12px] font-medium text-[#6B7280] hover:text-[#111827] transition"
+              >
+                {lang === 'hi' ? 'पहले मेन्यू देखें (बंद करें)' : 'Browse menu first'}
               </button>
             </form>
           )}
