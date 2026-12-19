@@ -35,6 +35,14 @@ interface WebhookPayload {
   old_record?: OrderRecord | null;
 }
 
+interface CustomBroadcastPayload {
+  mode: 'custom_broadcast';
+  phones: string[];
+  title: string;
+  message: string;
+  url?: string;
+}
+
 interface PushSubRow {
   id: string;
   role: 'admin' | 'cafe_owner' | 'customer';
@@ -46,10 +54,12 @@ interface NotificationPayload {
   title: string;
   body: string;
   url: string;
-  orderId: string;
+  orderId: string | null;
   tag: string;
   requireInteraction?: boolean;
 }
+
+const PRIMARY_ADMIN_EMAIL = 'ashisharya9611@gmail.com';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -118,27 +128,12 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    // 1. Verify webhook secret if configured
-    const expectedSecret = Deno.env.get('PUSH_WEBHOOK_SECRET')?.trim();
-    if (expectedSecret) {
-      const headerSecret =
-        req.headers.get('x-webhook-secret')?.trim() ||
-        req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
-
-      if (headerSecret !== expectedSecret) {
-        return new Response(JSON.stringify({ error: 'Unauthorized webhook request' }), {
-          status: 401,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        });
-      }
-    }
-
-    // 2. Load Supabase & VAPID secrets
+    // 1. Load Supabase & VAPID secrets
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY');
     const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY');
-    const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:ashisharya9611@gmail.com';
+    const vapidSubject = Deno.env.get('VAPID_SUBJECT') || `mailto:${PRIMARY_ADMIN_EMAIL}`;
 
     if (!supabaseUrl || !serviceRoleKey || !vapidPublicKey || !vapidPrivateKey) {
       return new Response(
@@ -156,7 +151,175 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false },
     });
 
-    const payload = (await req.json()) as WebhookPayload;
+    const rawBody = (await req.json()) as Partial<WebhookPayload & CustomBroadcastPayload>;
+
+    // ========================================================================
+    // MODE 1: ADMIN CUSTOM NOTIFICATION / BROADCAST (Separate from order alerts)
+    // ========================================================================
+    if (rawBody?.mode === 'custom_broadcast') {
+      const bearer = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
+      if (!bearer) {
+        return new Response(JSON.stringify({ error: 'Admin login required for custom broadcast' }), {
+          status: 401,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const { data: authData, error: authErr } = await supabaseAdmin.auth.getUser(bearer);
+      const caller = authData?.user;
+      if (authErr || !caller) {
+        return new Response(JSON.stringify({ error: 'Invalid or expired admin session' }), {
+          status: 401,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const isPrimaryAdmin =
+        (caller.email ?? '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL;
+      let isDbAdmin = isPrimaryAdmin;
+      if (!isDbAdmin) {
+        const { data: prof } = await supabaseAdmin
+          .from('profiles')
+          .select('role')
+          .eq('id', caller.id)
+          .maybeSingle();
+        isDbAdmin = prof?.role === 'admin';
+      }
+
+      if (!isDbAdmin) {
+        return new Response(JSON.stringify({ error: 'Admin privileges required' }), {
+          status: 403,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const cleanTitle = String(rawBody.title ?? '').replace(/<[^>]*>/g, '').trim().slice(0, 100);
+      const cleanMessage = String(rawBody.message ?? '').replace(/<[^>]*>/g, '').trim().slice(0, 400);
+      const targetUrl =
+        typeof rawBody.url === 'string' && rawBody.url.startsWith('/')
+          ? rawBody.url.slice(0, 120)
+          : '/';
+
+      if (cleanTitle.length < 2 || cleanMessage.length < 2) {
+        return new Response(
+          JSON.stringify({ error: 'Both notification title and message are required.' }),
+          { status: 400, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const uniquePhones = Array.from(
+        new Set(
+          (Array.isArray(rawBody.phones) ? rawBody.phones : [])
+            .map((p) => sanitizePhone10(String(p)))
+            .filter((p) => p.length === 10)
+        )
+      );
+
+      if (uniquePhones.length === 0) {
+        return new Response(
+          JSON.stringify({ error: 'Select at least one valid customer phone number.' }),
+          { status: 400, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Match push subscriptions strictly by selected phone numbers (or linked user_ids for those phones)
+      const { data: matchedProfiles } = await supabaseAdmin
+        .from('profiles')
+        .select('id')
+        .in('phone', uniquePhones);
+
+      const linkedUserIds = (matchedProfiles ?? [])
+        .map((r: { id?: string }) => r.id)
+        .filter((id): id is string => Boolean(id));
+
+      const subFilters: string[] = [`phone.in.(${uniquePhones.join(',')})`];
+      if (linkedUserIds.length > 0) {
+        subFilters.push(`user_id.in.(${linkedUserIds.join(',')})`);
+      }
+
+      const { data: matchedSubs, error: subErr } = await supabaseAdmin
+        .from('push_subscriptions')
+        .select('id, role, endpoint, subscription')
+        .or(subFilters.join(','));
+
+      if (subErr) throw subErr;
+
+      const uniqueByEndpoint = new Map<string, PushSubRow>();
+      for (const row of (matchedSubs ?? []) as PushSubRow[]) {
+        if (row.endpoint && !uniqueByEndpoint.has(row.endpoint)) {
+          uniqueByEndpoint.set(row.endpoint, row);
+        }
+      }
+
+      const broadcastPayload: NotificationPayload = {
+        title: cleanTitle,
+        body: cleanMessage,
+        url: targetUrl,
+        orderId: null,
+        tag: `asho-broadcast-${Date.now()}`,
+        requireInteraction: false,
+      };
+
+      const expiredIds: string[] = [];
+      let sent = 0;
+      let failed = 0;
+
+      await Promise.all(
+        Array.from(uniqueByEndpoint.values()).map(async (sub) => {
+          try {
+            await webpush.sendNotification(sub.subscription, JSON.stringify(broadcastPayload), {
+              TTL: 60 * 60 * 6,
+              urgency: 'normal',
+            });
+            sent += 1;
+          } catch (err) {
+            failed += 1;
+            const statusCode = (err as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              expiredIds.push(sub.id);
+            } else {
+              console.error('Broadcast push dispatch error:', statusCode, err);
+            }
+          }
+        })
+      );
+
+      if (expiredIds.length > 0) {
+        await supabaseAdmin.from('push_subscriptions').delete().in('id', expiredIds);
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: 'custom_broadcast',
+          targetedPhones: uniquePhones.length,
+          matchedSubscriptions: uniqueByEndpoint.size,
+          sent,
+          failed,
+          pruned: expiredIds.length,
+        }),
+        { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // ========================================================================
+    // MODE 2: AUTOMATIC DATABASE WEBHOOK FOR `public.orders` (INSERT / UPDATE)
+    // ========================================================================
+    const expectedSecret = Deno.env.get('PUSH_WEBHOOK_SECRET')?.trim();
+    if (expectedSecret) {
+      const headerSecret =
+        req.headers.get('x-webhook-secret')?.trim() ||
+        req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
+
+      if (headerSecret !== expectedSecret) {
+        return new Response(JSON.stringify({ error: 'Unauthorized webhook request' }), {
+          status: 401,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    const payload = rawBody as WebhookPayload;
     if (!payload?.record || payload.table !== 'orders') {
       return new Response(JSON.stringify({ skipped: true, reason: 'Not an orders event' }), {
         status: 200,

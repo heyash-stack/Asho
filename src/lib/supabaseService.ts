@@ -2206,3 +2206,162 @@ export async function validatePromoCodeInSupabase(params: {
     message: `${p.code} applied! You save ₹${discountAmount}.`,
   };
 }
+
+// ----------------------------------------------------------------------------
+// ADMIN CUSTOM NOTIFICATIONS / BROADCAST (Separate from automatic order alerts)
+// ----------------------------------------------------------------------------
+
+export interface UniqueOrderCustomer {
+  phone: string;
+  name: string;
+  ordersCount: number;
+  lastOrderAt: string;
+  hasPushSubscription: boolean;
+}
+
+export interface CustomBroadcastResult {
+  ok: boolean;
+  targetedPhones?: number;
+  matchedSubscriptions?: number;
+  sent?: number;
+  failed?: number;
+  pruned?: number;
+  errorMessage?: string;
+}
+
+/**
+ * Fetches unique customers (`phone`, `name`) who have placed at least one order
+ * in `public.orders`, annotated with whether they currently have a browser push
+ * subscription in `public.push_subscriptions`.
+ */
+export async function fetchUniqueOrderCustomersFromSupabase(): Promise<{
+  ok: boolean;
+  customers: UniqueOrderCustomer[];
+  errorMessage?: string;
+}> {
+  if (!supabase) {
+    return { ok: false, customers: [], errorMessage: 'Supabase is not connected.' };
+  }
+
+  const [ordersRes, pushSubsRes] = await Promise.all([
+    supabase
+      .from('orders')
+      .select('customer_phone, customer_name, created_at')
+      .order('created_at', { ascending: false })
+      .limit(1000),
+    supabase.from('push_subscriptions').select('phone'),
+  ]);
+
+  if (ordersRes.error) {
+    return { ok: false, customers: [], errorMessage: ordersRes.error.message };
+  }
+
+  const pushPhones = new Set<string>();
+  if (!pushSubsRes.error && pushSubsRes.data) {
+    for (const row of pushSubsRes.data as { phone?: string | null }[]) {
+      const clean = sanitizePhone(row.phone || '');
+      if (clean.length === 10) pushPhones.add(clean);
+    }
+  }
+
+  const byPhone = new Map<string, UniqueOrderCustomer>();
+  for (const row of (ordersRes.data ?? []) as {
+    customer_phone?: string | null;
+    customer_name?: string | null;
+    created_at?: string | null;
+  }[]) {
+    const cleanPhone = sanitizePhone(row.customer_phone || '');
+    if (cleanPhone.length !== 10) continue;
+
+    const cleanName = sanitizeText(row.customer_name || '', 80) || 'Customer';
+    const existing = byPhone.get(cleanPhone);
+
+    if (!existing) {
+      byPhone.set(cleanPhone, {
+        phone: cleanPhone,
+        name: cleanName,
+        ordersCount: 1,
+        lastOrderAt: row.created_at || new Date().toISOString(),
+        hasPushSubscription: pushPhones.has(cleanPhone),
+      });
+    } else {
+      existing.ordersCount += 1;
+      if (existing.name === 'Customer' && cleanName !== 'Customer') {
+        existing.name = cleanName;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    customers: Array.from(byPhone.values()),
+  };
+}
+
+/**
+ * Invokes the `send-push-notification` Supabase Edge Function in `custom_broadcast`
+ * mode targeting ONLY the selected phone numbers' `push_subscriptions` tokens.
+ */
+export async function sendCustomPushBroadcastInSupabase(params: {
+  phones: string[];
+  title: string;
+  message: string;
+  url?: string;
+}): Promise<CustomBroadcastResult> {
+  if (!supabase) {
+    return { ok: false, errorMessage: 'Supabase is not connected.' };
+  }
+
+  const cleanTitle = sanitizeText(params.title, 100);
+  const cleanMessage = sanitizeText(params.message, 400);
+  const cleanPhones = Array.from(
+    new Set(params.phones.map((p) => sanitizePhone(p)).filter((p) => p.length === 10))
+  );
+
+  if (cleanTitle.length < 2 || cleanMessage.length < 2) {
+    return { ok: false, errorMessage: 'Please enter both a Title and a Message.' };
+  }
+  if (cleanPhones.length === 0) {
+    return { ok: false, errorMessage: 'Please select at least one customer.' };
+  }
+
+  const { data, error } = await supabase.functions.invoke('send-push-notification', {
+    body: {
+      mode: 'custom_broadcast',
+      phones: cleanPhones,
+      title: cleanTitle,
+      message: cleanMessage,
+      url: params.url || '/',
+    },
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      errorMessage: error.message || 'Failed to call send-push-notification Edge Function.',
+    };
+  }
+
+  const res = (data ?? {}) as {
+    ok?: boolean;
+    error?: string;
+    targetedPhones?: number;
+    matchedSubscriptions?: number;
+    sent?: number;
+    failed?: number;
+    pruned?: number;
+  };
+
+  if (res.error) {
+    return { ok: false, errorMessage: res.error };
+  }
+
+  return {
+    ok: Boolean(res.ok ?? true),
+    targetedPhones: res.targetedPhones ?? cleanPhones.length,
+    matchedSubscriptions: res.matchedSubscriptions ?? 0,
+    sent: res.sent ?? 0,
+    failed: res.failed ?? 0,
+    pruned: res.pruned ?? 0,
+  };
+}

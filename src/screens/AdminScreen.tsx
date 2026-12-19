@@ -13,6 +13,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Megaphone,
   MessageCircle,
   Pencil,
   Phone,
@@ -38,6 +39,7 @@ import { OrderStatus, Product, PromoDiscountType, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
 import { PushNotificationToggle } from '../components/PushNotificationToggle';
+import { AdminBroadcastSection } from '../components/AdminBroadcastSection';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
@@ -104,7 +106,7 @@ export const AdminScreen: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [tab, setTab] = useState<'orders' | 'promos' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
+  const [tab, setTab] = useState<'orders' | 'broadcast' | 'promos' | 'stores' | 'delivery' | 'users' | 'approvals'>('orders');
   const [promoDraft, setPromoDraft] = useState<{
     code: string;
     discountType: PromoDiscountType;
@@ -434,11 +436,12 @@ export const AdminScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 6 Clean Responsive Navigation Tabs */}
+        {/* 7 Clean Responsive Navigation Tabs */}
         <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'orders', label: 'Orders', icon: ClipboardList, count: orders.length },
+              { id: 'broadcast', label: 'Broadcast', icon: Megaphone, count: null },
               { id: 'promos', label: 'Promo Codes', icon: Tag, count: promoCodes.length },
               { id: 'stores', label: 'Cafe & Menu', icon: Coffee, count: stores.length },
               { id: 'delivery', label: 'Delivery Boys', icon: Bike, count: deliveryPartners.length },
@@ -471,7 +474,7 @@ export const AdminScreen: React.FC = () => {
               >
                 <Icon className="w-4 h-4" />
                 <span>
-                  {tItem.label} ({tItem.count})
+                  {tItem.count !== null ? `${tItem.label} (${tItem.count})` : tItem.label}
                 </span>
               </button>
             );
@@ -738,6 +741,9 @@ export const AdminScreen: React.FC = () => {
             )}
           </div>
         )}
+
+        {/* ==================== TAB: CUSTOM NOTIFICATIONS / BROADCAST ==================== */}
+        {tab === 'broadcast' && <AdminBroadcastSection />}
 
         {/* ==================== TAB: PROMO CODES ==================== */}
         {tab === 'promos' && (
