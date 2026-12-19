@@ -100,7 +100,7 @@ export const AccountScreen: React.FC = () => {
                   ? authUser.email || authUser.phone
                   : security.verifiedPhone
                     ? `Verified: +91 ${security.verifiedPhone}`
-                    : 'Sign in with Email & Password'}
+                    : 'Sign in with Email or Phone OTP'}
             </p>
           </div>
           <button
