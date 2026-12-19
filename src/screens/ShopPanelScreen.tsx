@@ -28,6 +28,7 @@ import { isChahaChillumCafe, uploadMenuImage } from '../lib/supabaseService';
 import { OrderStatus, Product } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
+import { PushNotificationToggle } from '../components/PushNotificationToggle';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl, isPrimaryAdminEmail } from '../config/cafeLocation';
 import { formatScheduledFor } from '../utils/schedule';
@@ -394,6 +395,13 @@ export const ShopPanelScreen: React.FC = () => {
             >
               {activeStore.isOpen ? '● Open' : '● Closed'}
             </button>
+
+            <PushNotificationToggle
+              role="cafe_owner"
+              storeId={activeStore.id}
+              phone={activeStore.phone}
+              compact
+            />
 
             <button
               type="button"

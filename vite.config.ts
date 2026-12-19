@@ -10,6 +10,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
+        'manifest.json',
+        'service-worker.js',
         'icons/icon.svg',
         'icons/apple-touch-icon.png',
         'icons/icon-192.png',
@@ -66,9 +68,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['/service-worker.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/service-worker\.js$/],
         runtimeCaching: [
           // 1. Supabase Catalog Data (products, locations, stores) -> fast StaleWhileRevalidate on slow rural networks
           {

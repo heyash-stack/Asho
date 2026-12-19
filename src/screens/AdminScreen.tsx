@@ -37,6 +37,7 @@ import { isChahaChillumCafe, uploadMenuImage } from '../lib/supabaseService';
 import { OrderStatus, Product, PromoDiscountType, Store } from '../types';
 import { NewOrderAlertModal } from '../components/NewOrderAlertModal';
 import { PendingOrderAlertBanner } from '../components/PendingOrderAlertBanner';
+import { PushNotificationToggle } from '../components/PushNotificationToggle';
 import { playOrderBeepOnce } from '../utils/soundAlert';
 import { buildGoogleMapsUrl } from '../config/cafeLocation';
 import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
@@ -395,6 +396,8 @@ export const AdminScreen: React.FC = () => {
                   : `Delivery: ₹${appSettings.deliveryRatePerKm}/km`}
               </span>
             </button>
+
+            <PushNotificationToggle role="admin" compact />
 
             <button
               type="button"

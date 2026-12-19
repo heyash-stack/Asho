@@ -22,6 +22,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { PushNotificationToggle } from '../components/PushNotificationToggle';
 import { OrderStatus } from '../types';
 import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 
@@ -54,6 +55,7 @@ export const AccountScreen: React.FC = () => {
     refreshUserProfile,
     signOutAuth,
     security,
+    savedCustomer,
     clearVerifiedSession,
     openAccountVerification,
     showToast,
@@ -138,6 +140,18 @@ export const AccountScreen: React.FC = () => {
           </span>
         </button>
       </section>
+
+      {/* Background Web Push Notifications Card */}
+      <PushNotificationToggle
+        role="customer"
+        phone={userProfile?.phone || security.verifiedPhone || savedCustomer.phone || null}
+        title={lang === 'hi' ? 'लाइव ऑर्डर नोटिफिकेशन' : 'Live Order Push Alerts'}
+        description={
+          lang === 'hi'
+            ? 'ब्राउज़र बंद होने पर भी ऑर्डर स्वीकार, तैयार और डिलीवरी के अपडेट पाएं।'
+            : 'Get instant alerts when your order is accepted, out for delivery, or delivered — even when tab is closed.'
+        }
+      />
 
       {/* Asho Wallet & Refer-a-Friend Card (when signed in) */}
       {authUser && userProfile && (
