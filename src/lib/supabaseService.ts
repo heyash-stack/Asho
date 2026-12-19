@@ -210,6 +210,7 @@ export interface DbOrderRow {
   delivery_partner_id?: string | null;
   village_name_en: string;
   village_name_hi: string;
+  address_name?: string | null;
   customer_name: string;
   customer_phone: string;
   landmark: string;
@@ -465,9 +466,10 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     deliveryPartnerId: row.delivery_partner_id ?? null,
     villageId: row.location_id || 'live_gps',
     villageName: {
-      en: row.village_name_en || 'Live GPS Location',
-      hi: row.village_name_hi || 'लाइव GPS लोकेशन',
+      en: row.address_name?.trim() || row.village_name_en || 'Detected Live Location',
+      hi: row.address_name?.trim() || row.village_name_hi || 'लाइव लोकेशन',
     },
+    addressName: row.address_name?.trim() || null,
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
     landmark: row.landmark,
@@ -1020,6 +1022,7 @@ export interface VerifiedOrderRpcResult {
     remainingWalletBalance?: number;
     scheduledFor?: string | null;
     deliveryOtp?: string | null;
+    addressName?: string | null;
     paymentProofUrl?: string;
     total: number;
     paymentStatus: PaymentStatus;
@@ -1047,6 +1050,7 @@ export async function createVerifiedOrderInSupabase(params: {
   items: { productId: string; quantity: number }[];
   customerLat: number;
   customerLng: number;
+  addressName?: string | null;
 }): Promise<VerifiedOrderRpcResult> {
   if (!supabase) {
     return { savedToSupabase: false, errorMessage: 'Supabase client is not configured.' };
@@ -1087,10 +1091,24 @@ export async function createVerifiedOrderInSupabase(params: {
     p_use_wallet: Boolean(params.useWallet),
   };
 
-  let { data, error } = await supabase.rpc('create_verified_order', {
+  const withScheduledArgs = {
     ...withWalletArgs,
     p_scheduled_for: params.scheduledFor ?? null,
+  };
+
+  const cleanAddressName = params.addressName ? sanitizeText(params.addressName, 220) : null;
+
+  let { data, error } = await supabase.rpc('create_verified_order', {
+    ...withScheduledArgs,
+    p_address_name: cleanAddressName || null,
   });
+
+  // Backward-compatible retry if `address_name_reverse_geocode.sql` hasn't been applied yet (14-arg RPC)
+  if (error && error.message.toLowerCase().includes('create_verified_order')) {
+    const retry14 = await supabase.rpc('create_verified_order', withScheduledArgs);
+    data = retry14.data;
+    error = retry14.error;
+  }
 
   // Backward-compatible retry if `scheduled_orders.sql` hasn't been applied yet (13-arg RPC)
   if (error && error.message.toLowerCase().includes('create_verified_order')) {
@@ -1139,6 +1157,7 @@ export async function createVerifiedOrderInSupabase(params: {
     remaining_wallet_balance?: number | string | null;
     scheduled_for?: string | null;
     delivery_otp?: string | null;
+    address_name?: string | null;
     payment_proof_url?: string | null;
     total: number;
     payment_status: PaymentStatus;
@@ -1164,6 +1183,7 @@ export async function createVerifiedOrderInSupabase(params: {
           : undefined,
       scheduledFor: parsed.scheduled_for ?? params.scheduledFor ?? null,
       deliveryOtp: parsed.delivery_otp ?? null,
+      addressName: parsed.address_name ?? cleanAddressName ?? null,
       paymentProofUrl: sanitizeSafeImageUrl(parsed.payment_proof_url) ?? params.paymentProofUrl,
       total: parsed.total,
       paymentStatus: parsed.payment_status,

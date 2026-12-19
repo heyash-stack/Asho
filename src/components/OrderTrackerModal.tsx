@@ -416,8 +416,10 @@ export const OrderTrackerModal: React.FC = () => {
             </div>
 
             <p className="text-[11px] text-[#6B7280] pt-1 border-t border-[#E8ECF0]">
-              {order.customerName} ({order.customerPhone}) • {order.landmark},{' '}
-              {order.villageName[lang]}
+              {order.customerName} ({order.customerPhone}) • {order.landmark}
+              {(order.addressName || order.villageName[lang]) && (
+                <> — <span className="text-[#111827] font-medium">{order.addressName || order.villageName[lang]}</span></>
+              )}
             </p>
           </div>
 

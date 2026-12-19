@@ -3,7 +3,7 @@ import { formatScheduledFor } from './schedule';
 
 export function formatWhatsAppOrderSummary(order: Order, lang: Language): string {
   const isHi = lang === 'hi';
-  const villageLabel = order.villageName[lang];
+  const villageLabel = order.addressName || order.villageName[lang];
   const paymentLabel =
     order.paymentMode === 'cod'
       ? isHi

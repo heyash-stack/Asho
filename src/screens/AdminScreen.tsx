@@ -599,8 +599,10 @@ export const AdminScreen: React.FC = () => {
                           <p className="text-[12px] text-[#6B7280] flex items-start gap-1">
                             <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
                             <span>
-                              <strong className="text-[#111827]">{order.villageName.en}</strong> —{' '}
-                              {order.landmark}
+                              <strong className="text-[#111827]">
+                                {order.addressName || order.villageName.en}
+                              </strong>{' '}
+                              — {order.landmark}
                             </span>
                           </p>
                           {(order.customerLat != null || order.upiRef || order.paymentProofUrl) && (

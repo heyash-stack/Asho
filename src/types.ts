@@ -210,6 +210,7 @@ export interface Order {
   deliveryPartnerId?: string | null;
   villageId: string;
   villageName: BilingualText;
+  addressName?: string | null;
   customerName: string;
   customerPhone: string;
   landmark: string;

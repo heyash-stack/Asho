@@ -41,7 +41,7 @@ export const HomeScreen: React.FC = () => {
     products,
     isLoadingCatalog,
     customerGpsCoords,
-    gpsAccuracyMeters,
+    detectedAddressName,
     isDetectingLocation,
     gpsError,
     detectLiveLocation,
@@ -135,9 +135,9 @@ export const HomeScreen: React.FC = () => {
               </p>
             )}
             {customerGpsCoords && (
-              <p className="text-[10px] text-[#6B7280] font-mono mt-0.5">
-                {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
-                {gpsAccuracyMeters != null ? ` (±${gpsAccuracyMeters}m)` : ''}
+              <p className="text-[11px] text-[#111827] font-medium mt-0.5 line-clamp-2">
+                {detectedAddressName ||
+                  (lang === 'hi' ? 'लाइव लोकेशन प्राप्त हुई' : 'Detected Live Location')}
               </p>
             )}
           </div>

@@ -69,7 +69,8 @@ export const CartCheckoutScreen: React.FC = () => {
     checkCustomerDefaulter,
     customerGpsCoords,
     setCustomerGpsCoords,
-    gpsAccuracyMeters,
+    detectedAddressName,
+    setDetectedAddressName,
     isDetectingLocation,
     gpsError,
     detectLiveLocation,
@@ -147,16 +148,19 @@ export const CartCheckoutScreen: React.FC = () => {
 
       if (addr.lat != null && addr.lng != null) {
         setCustomerGpsCoords({ lat: addr.lat, lng: addr.lng });
+        const savedAreaLabel =
+          addr.villageName && addr.villageName !== 'Live GPS'
+            ? addr.villageName
+            : addr.landmark;
+        setDetectedAddressName(savedAreaLabel);
         setGpsLocalError('');
-        setGpsStatusMsg(
-          `Saved GPS pin (${addr.lat.toFixed(5)}, ${addr.lng.toFixed(5)})`
-        );
+        setGpsStatusMsg(savedAreaLabel);
       }
 
       setSaveForFuture(false);
       setMakeDefaultAddress(false);
     },
-    [setCustomerGpsCoords]
+    [setCustomerGpsCoords, setDetectedAddressName]
   );
 
   // Auto-select default saved address once on load for signed-in returning customers
@@ -390,9 +394,7 @@ export const CartCheckoutScreen: React.FC = () => {
       return;
     }
     setGpsLocalError('');
-    setGpsStatusMsg(
-      `GPS locked at ${res.coords.lat.toFixed(5)}, ${res.coords.lng.toFixed(5)}`
-    );
+    setGpsStatusMsg(res.addressName || 'Detected Live Location');
   };
 
   if (cartItemsResolved.length === 0) {
@@ -468,7 +470,7 @@ export const CartCheckoutScreen: React.FC = () => {
 
       if (authUser && !selectedAddressId && saveForFuture && cleanLandmark.length >= 3) {
         await saveUserAddress({
-          villageName: 'Live GPS',
+          villageName: detectedAddressName || 'Detected Live Location',
           landmark: cleanLandmark,
           instructions: cleanInstructions || undefined,
           lat: customerGpsCoords.lat,
@@ -492,6 +494,7 @@ export const CartCheckoutScreen: React.FC = () => {
         paymentProofUrl: uploadedProofUrl,
         customerLat: customerGpsCoords.lat,
         customerLng: customerGpsCoords.lng,
+        addressName: detectedAddressName,
         distanceKm: deliveryQuote?.distanceKm ?? null,
         freeDeliveryApplied: deliveryQuote?.freeDeliveryApplied ?? false,
         promoCode: appliedPromo?.valid ? appliedPromo.code ?? null : null,
@@ -574,7 +577,7 @@ export const CartCheckoutScreen: React.FC = () => {
     setIsSavingAddress(true);
     try {
       const res = await saveUserAddress({
-        villageName: 'Live GPS',
+        villageName: detectedAddressName || 'Detected Live Location',
         landmark: cleanLandmark,
         instructions: cleanInstructions || undefined,
         lat: customerGpsCoords.lat,
@@ -1147,16 +1150,16 @@ export const CartCheckoutScreen: React.FC = () => {
                     : `₹${deliveryQuote.deliveryFee}`}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[10px] text-[#166534]/85 pt-0.5">
-                <span className="font-mono">
-                  {customerGpsCoords.lat.toFixed(5)}, {customerGpsCoords.lng.toFixed(5)}
-                  {gpsAccuracyMeters ? ` (±${gpsAccuracyMeters}m)` : ''}
+              <div className="flex items-start justify-between gap-2 text-[11px] text-[#166534] pt-0.5">
+                <span className="font-medium leading-snug">
+                  {detectedAddressName ||
+                    (lang === 'hi' ? 'लाइव लोकेशन प्राप्त हुई' : 'Detected Live Location')}
                 </span>
                 <a
                   href={buildGoogleMapsUrl(customerGpsCoords.lat, customerGpsCoords.lng)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline font-semibold inline-flex items-center gap-0.5"
+                  className="shrink-0 underline font-semibold inline-flex items-center gap-0.5"
                 >
                   Verify Pin
                   <ExternalLink className="w-2.5 h-2.5" />

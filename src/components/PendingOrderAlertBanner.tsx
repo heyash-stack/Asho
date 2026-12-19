@@ -136,7 +136,7 @@ export const PendingOrderAlertBanner: React.FC<PendingOrderAlertBannerProps> = (
                 isRinging ? 'text-orange-50' : 'text-[#7C2D12]'
               }`}
             >
-              <strong>{newest.customerName}</strong> ({newest.villageName.en}) •{' '}
+              <strong>{newest.customerName}</strong> ({newest.addressName || newest.villageName.en}) •{' '}
               {newest.items.map((i) => `${i.name.en} ×${i.quantity}`).join(', ')}
             </p>
           </div>

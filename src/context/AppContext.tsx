@@ -83,6 +83,7 @@ import {
   sanitizeText,
   sanitizeUpiRef,
 } from '../utils/sanitize';
+import { reverseGeocodeCoords } from '../utils/reverseGeocode';
 
 interface CheckoutPayload {
   customerName: string;
@@ -94,6 +95,7 @@ interface CheckoutPayload {
   paymentProofUrl?: string;
   customerLat: number;
   customerLng: number;
+  addressName?: string | null;
   distanceKm?: number | null;
   freeDeliveryApplied?: boolean;
   promoCode?: string | null;
@@ -133,10 +135,17 @@ interface AppContextValue {
   // Live GPS Location & Distance-Based Delivery Quote (₹10/km)
   customerGpsCoords: Coordinates | null;
   setCustomerGpsCoords: (coords: Coordinates | null) => void;
+  detectedAddressName: string | null;
+  setDetectedAddressName: (name: string | null) => void;
   gpsAccuracyMeters: number | null;
   isDetectingLocation: boolean;
   gpsError: string | null;
-  detectLiveLocation: () => Promise<{ ok: boolean; coords?: Coordinates; errorMessage?: string }>;
+  detectLiveLocation: () => Promise<{
+    ok: boolean;
+    coords?: Coordinates;
+    addressName?: string;
+    errorMessage?: string;
+  }>;
   isDeliveryLocationDetermined: boolean;
   deliveryDistanceKm: number | null;
   computeDeliveryQuote: (
@@ -382,10 +391,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [partnerRegistrations, setPartnerRegistrations] = useState<PartnerRegistration[]>([]);
   const [customerRatings, setCustomerRatings] = useState<CustomerRating[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
-  const [customerGpsCoords, setCustomerGpsCoords] = useState<Coordinates | null>(null);
+  const [customerGpsCoords, setCustomerGpsCoordsState] = useState<Coordinates | null>(null);
+  const [detectedAddressName, setDetectedAddressName] = useState<string | null>(null);
   const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
   const [isDetectingLocation, setIsDetectingLocation] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+
+  const setCustomerGpsCoords = useCallback((coords: Coordinates | null) => {
+    setCustomerGpsCoordsState(coords);
+    if (!coords) {
+      setDetectedAddressName(null);
+      setGpsAccuracyMeters(null);
+    }
+  }, []);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState<boolean>(true);
   const [catalogSource, setCatalogSource] = useState<'supabase' | 'local'>(
     supabase ? 'supabase' : 'local'
@@ -745,6 +763,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                         : o.deliveryBoyFeedback,
                     deliveryOtp:
                       updated.delivery_otp !== undefined ? updated.delivery_otp : o.deliveryOtp,
+                    addressName:
+                      updated.address_name !== undefined ? updated.address_name : o.addressName,
+                    villageName: updated.address_name
+                      ? { en: updated.address_name, hi: updated.address_name }
+                      : o.villageName,
                   }
                 : o
             );
@@ -801,6 +824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const detectLiveLocation = useCallback((): Promise<{
     ok: boolean;
     coords?: Coordinates;
+    addressName?: string;
     errorMessage?: string;
   }> => {
     return new Promise((resolve) => {
@@ -834,18 +858,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
         };
-        setCustomerGpsCoords(coords);
+        setCustomerGpsCoordsState(coords);
         setGpsAccuracyMeters(
           Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null
         );
         setGpsError(null);
-        setIsDetectingLocation(false);
-        showToast(
-          lang === 'hi'
-            ? 'लाइव GPS लोकेशन मिल गई!'
-            : 'Live GPS location detected!'
-        );
-        resolve({ ok: true, coords });
+
+        void reverseGeocodeCoords(coords.lat, coords.lng).then((resolvedAddress) => {
+          setDetectedAddressName(resolvedAddress);
+          setIsDetectingLocation(false);
+          showToast(
+            lang === 'hi'
+              ? `लोकेशन मिली: ${resolvedAddress}`
+              : `Location detected: ${resolvedAddress}`
+          );
+          resolve({ ok: true, coords, addressName: resolvedAddress });
+        });
       };
 
       const handleFinalError = (err: GeolocationPositionError) => {
@@ -1245,6 +1273,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error(msg);
       }
 
+      const resolvedAddressName =
+        sanitizeText(payload.addressName || detectedAddressName || '', 220) || null;
+
       const rpcRes = await createVerifiedOrderInSupabase({
         locationId: 'live_gps',
         storeId: cafeStore.id,
@@ -1260,6 +1291,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         items: items.map((it) => ({ productId: it.productId, quantity: it.quantity })),
         customerLat: liveGps.lat,
         customerLng: liveGps.lng,
+        addressName: resolvedAddressName,
       });
 
       if (!rpcRes.savedToSupabase || !rpcRes.serverOrder) {
@@ -1272,6 +1304,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error(errMsg);
       }
 
+      const finalAddressName = rpcRes.serverOrder.addressName ?? resolvedAddressName;
       const nowTs = nowTimeString();
       const newOrder: Order = {
         id: rpcRes.serverOrder.id,
@@ -1282,7 +1315,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         storePhone: cafeStore.phone,
         deliveryPartnerId: null,
         villageId: 'live_gps',
-        villageName: { en: 'Live GPS Location', hi: 'लाइव GPS लोकेशन' },
+        villageName: {
+          en: finalAddressName || 'Detected Live Location',
+          hi: finalAddressName || 'लाइव लोकेशन',
+        },
+        addressName: finalAddressName,
         customerName: safeName,
         customerPhone: safePhone,
         landmark: safeLandmark,
@@ -2340,6 +2377,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         checkCustomerDefaulter,
         customerGpsCoords,
         setCustomerGpsCoords,
+        detectedAddressName,
+        setDetectedAddressName,
         gpsAccuracyMeters,
         isDetectingLocation,
         gpsError,

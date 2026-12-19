@@ -11,6 +11,7 @@ export const TopBar: React.FC = () => {
     toggleLang,
     activeCafeStore,
     customerGpsCoords,
+    detectedAddressName,
     isDetectingLocation,
     detectLiveLocation,
     computeDeliveryQuote,
@@ -83,10 +84,11 @@ export const TopBar: React.FC = () => {
                 <span className="font-heading text-[13px] font-bold text-[#111827] truncate max-w-[195px] sm:max-w-[235px]">
                   {isDetectingLocation
                     ? lang === 'hi'
-                      ? 'लोकेशन खोजी जा रही है...'
-                      : 'Detecting location...'
+                      ? 'पता खोजा जा रहा है...'
+                      : 'Detecting address...'
                     : customerGpsCoords
-                    ? `${customerGpsCoords.lat.toFixed(4)}, ${customerGpsCoords.lng.toFixed(4)}`
+                    ? detectedAddressName ||
+                      (lang === 'hi' ? 'लाइव लोकेशन सेट' : 'Live Location Set')
                     : lang === 'hi'
                     ? 'लाइव लोकेशन खोजें'
                     : 'Detect Live Location'}

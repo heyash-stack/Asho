@@ -40,6 +40,7 @@ export const AccountScreen: React.FC = () => {
   const {
     lang,
     customerGpsCoords,
+    detectedAddressName,
     isDetectingLocation,
     detectLiveLocation,
     orders,
@@ -123,9 +124,10 @@ export const AccountScreen: React.FC = () => {
             ) : (
               <Crosshair className="w-4 h-4 text-[#EA580C]" />
             )}
-            <span>
+            <span className="truncate">
               {customerGpsCoords
-                ? `Live GPS: ${customerGpsCoords.lat.toFixed(4)}, ${customerGpsCoords.lng.toFixed(4)}`
+                ? detectedAddressName ||
+                  (lang === 'hi' ? 'लाइव लोकेशन सेट' : 'Detected Live Location')
                 : lang === 'hi'
                 ? 'लाइव GPS लोकेशन डिटेक्ट करें'
                 : 'Detect Live GPS Location'}
@@ -294,8 +296,9 @@ export const AccountScreen: React.FC = () => {
                       <p className="text-[12px] text-[#6B7280] mt-1 truncate">
                         {order.items.map((i) => `${i.name[lang]} ×${i.quantity}`).join(', ')}
                       </p>
-                      <p className="text-[12px] font-semibold text-[#111827] mt-1 tabular-nums">
-                        ₹{order.total} • {order.paymentMode.toUpperCase()} • {order.villageName[lang]}
+                      <p className="text-[12px] font-semibold text-[#111827] mt-1 tabular-nums truncate">
+                        ₹{order.total} • {order.paymentMode.toUpperCase()} •{' '}
+                        {order.addressName || order.villageName[lang]}
                       </p>
                     </div>
                     <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0 mt-1" />
