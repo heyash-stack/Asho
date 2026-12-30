@@ -11,6 +11,7 @@ import {
   DeliveryPartner,
   Language,
   Order,
+  OrderStageTimestamps,
   OrderStatus,
   PartnerRegistration,
   PartnerRegistrationType,
@@ -20,6 +21,7 @@ import {
   PromoCode,
   PromoDiscountType,
   PromoValidationResult,
+  RiderResponse,
   SecurityState,
   Store,
   TwoStepChallenge,
@@ -52,11 +54,14 @@ import {
   isChahaChillumCafe,
   mapDbOrderRow,
   normalizeOrderStatus,
+  OrdersQueryScope,
   removeCafeInSupabase,
   reviewPartnerRegistrationInSupabase,
+  riderRespondToAssignmentInSupabase,
   saveUserAddressInSupabase,
   setCustomerDefaulterInSupabase,
   setDefaultUserAddressInSupabase,
+  setDeliveryPartnerOnlineStatusInSupabase,
   submitCustomerRatingInSupabase,
   submitDeliveryBoyRatingInSupabase,
   submitPartnerRegistrationInSupabase,
@@ -77,6 +82,7 @@ import {
   MIN_DELIVERY_FEE,
   resolveDeliveryDistanceKm,
 } from '../utils/distance';
+import { isPrimaryAdminEmail } from '../config/cafeLocation';
 import {
   sanitizePhone,
   sanitizeRating,
@@ -179,12 +185,20 @@ interface AppContextValue {
   activeTrackerOrderId: string | null;
   setActiveTrackerOrderId: (id: string | null) => void;
   placeCartOrder: (payload: CheckoutPayload) => Promise<Order>;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  updateOrderStatus: (
+    orderId: string,
+    status: OrderStatus,
+    options?: { prepTimeMinutes?: number | null }
+  ) => Promise<void>;
   deliveryPartnerUpdateStatus: (
     orderId: string,
     status: 'picked_up' | 'delivered' | 'cancelled'
   ) => Promise<void>;
   assignOrderDeliveryPartner: (orderId: string, partnerId: string | null) => Promise<void>;
+  respondToRiderAssignment: (
+    orderId: string,
+    response: 'accepted' | 'declined'
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
   assignOrderStore: (orderId: string, storeId: string) => Promise<void>;
   updateOrderPaymentStatus: (
     orderId: string,
@@ -213,6 +227,10 @@ interface AppContextValue {
   // Admin Settings, Per-User COD/Free Delivery & Partner Registrations
   activeCafeCoords: Coordinates;
   toggleGlobalFreeDelivery: (enabled: boolean) => Promise<void>;
+  updateDeliveryFeeSettings: (
+    ratePerKm: number,
+    minFee: number
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
   updateCafeLocation: (lat: number, lng: number) => Promise<{ ok: boolean; errorMessage?: string }>;
   updateUserPrivileges: (params: {
     userId?: string | null;
@@ -253,6 +271,10 @@ interface AppContextValue {
   saveDeliveryPartner: (
     partner: Omit<DeliveryPartner, 'id'> & { id?: string }
   ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  setDeliveryPartnerOnlineStatus: (
+    partnerId: string,
+    isOnline: boolean
+  ) => Promise<{ ok: boolean; isOnline?: boolean; errorMessage?: string }>;
   deleteDeliveryPartner: (partnerId: string) => Promise<{ ok: boolean }>;
 
   toast: string | null;
@@ -573,56 +595,120 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  const hydrateFromSupabase = useCallback(async (isCancelled?: () => boolean) => {
-    setIsLoadingCatalog(true);
-    try {
-      const data = await fetchCafeMvpData();
-      if (isCancelled?.() || !data) return;
-      let usedSupabase = false;
+  // Strict route + DB-role order query scope (derived into primitives so navigating between
+  // customer tabs `/`, `/menu`, `/cart`, `/account` never triggers redundant refetches):
+  // - Customer routes ALWAYS filter strictly by `.eq('user_id', authUser.id)` (never fetch all orders).
+  // - `/admin` fetches all orders ONLY for verified Admins.
+  const routeBucket: 'customer' | 'admin' | 'shop' | 'delivery' = routerLocation.pathname.startsWith(
+    '/admin'
+  )
+    ? 'admin'
+    : routerLocation.pathname.startsWith('/shop')
+    ? 'shop'
+    : routerLocation.pathname.startsWith('/delivery')
+    ? 'delivery'
+    : 'customer';
 
-      if (data.stores !== null) {
-        const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
-        const nextStores = cafeOnly.length > 0 ? cafeOnly : data.stores;
-        setStores(nextStores);
-        // Keep `ChahaChillum Cafe` selected by default on initial load
-        if (!hasUserSelectedCafeRef.current && nextStores.length > 0) {
-          const defaultCafe = nextStores.find(isChahaChillumCafe) ?? nextStores[0];
-          setSelectedCafeStoreId(defaultCafe.id);
-        }
-        usedSupabase = true;
-      }
-      if (data.products !== null) {
-        setProducts(data.products);
-        usedSupabase = true;
-      }
-      if (data.deliveryPartners !== null) {
-        setDeliveryPartners(data.deliveryPartners);
-      }
-      if (data.customers !== null) {
-        setCustomers(data.customers);
-      }
-      if (data.customerRatings !== null) {
-        setCustomerRatings(data.customerRatings);
-      }
-      if (data.orders !== null) {
-        setOrders(data.orders);
-      }
-      if (data.appSettings) {
-        setAppSettings(data.appSettings);
-      }
-      if (data.userProfiles !== null) {
-        setUserProfiles(data.userProfiles);
-      }
-      if (data.partnerRegistrations !== null) {
-        setPartnerRegistrations(data.partnerRegistrations);
-      }
-      if (usedSupabase || supabase) setCatalogSource('supabase');
-    } finally {
-      if (!isCancelled?.()) setIsLoadingCatalog(false);
+  const isVerifiedAdmin = Boolean(
+    authUser && (isPrimaryAdminEmail(authUser.email) || userProfile?.role === 'admin')
+  );
+
+  const orderScope = useMemo<OrdersQueryScope>(() => {
+    if (isAuthLoading || isRoleLoading || !authUser?.id) {
+      return { mode: 'none' };
     }
-  }, []);
 
-  // Load Cafe MVP data from Supabase on mount & whenever authenticated identity/role changes
+    if (routeBucket === 'admin') {
+      return isVerifiedAdmin
+        ? { mode: 'admin_all' }
+        : { mode: 'customer', userId: authUser.id };
+    }
+    if (routeBucket === 'shop') {
+      if (isVerifiedAdmin) return { mode: 'admin_all' };
+      if (userProfile?.role === 'shop_owner' && userProfile.storeId) {
+        return { mode: 'shop', storeId: userProfile.storeId };
+      }
+      return { mode: 'customer', userId: authUser.id };
+    }
+    if (routeBucket === 'delivery') {
+      if (isVerifiedAdmin) return { mode: 'admin_all' };
+      if (userProfile?.role === 'delivery_partner' && userProfile.deliveryPartnerId) {
+        return { mode: 'delivery', deliveryPartnerId: userProfile.deliveryPartnerId };
+      }
+      return { mode: 'customer', userId: authUser.id };
+    }
+
+    return { mode: 'customer', userId: authUser.id };
+  }, [
+    isAuthLoading,
+    isRoleLoading,
+    authUser?.id,
+    isVerifiedAdmin,
+    userProfile?.role,
+    userProfile?.storeId,
+    userProfile?.deliveryPartnerId,
+    routeBucket,
+  ]);
+
+  // Clear in-memory orders immediately whenever the authorization scope changes
+  // so stale rows from another scope/session can never flash on screen.
+  useEffect(() => {
+    setOrders([]);
+  }, [orderScope]);
+
+  const hydrateFromSupabase = useCallback(
+    async (isCancelled?: () => boolean) => {
+      setIsLoadingCatalog(true);
+      try {
+        const data = await fetchCafeMvpData(orderScope);
+        if (isCancelled?.() || !data) return;
+        let usedSupabase = false;
+
+        if (data.stores !== null) {
+          const cafeOnly = data.stores.filter((s) => s.category === 'cafe');
+          const nextStores = cafeOnly.length > 0 ? cafeOnly : data.stores;
+          setStores(nextStores);
+          // Keep `ChahaChillum Cafe` selected by default on initial load
+          if (!hasUserSelectedCafeRef.current && nextStores.length > 0) {
+            const defaultCafe = nextStores.find(isChahaChillumCafe) ?? nextStores[0];
+            setSelectedCafeStoreId(defaultCafe.id);
+          }
+          usedSupabase = true;
+        }
+        if (data.products !== null) {
+          setProducts(data.products);
+          usedSupabase = true;
+        }
+        if (data.deliveryPartners !== null) {
+          setDeliveryPartners(data.deliveryPartners);
+        }
+        if (data.customers !== null) {
+          setCustomers(data.customers);
+        }
+        if (data.customerRatings !== null) {
+          setCustomerRatings(data.customerRatings);
+        }
+        if (data.orders !== null) {
+          setOrders(data.orders);
+        }
+        if (data.appSettings) {
+          setAppSettings(data.appSettings);
+        }
+        if (data.userProfiles !== null) {
+          setUserProfiles(data.userProfiles);
+        }
+        if (data.partnerRegistrations !== null) {
+          setPartnerRegistrations(data.partnerRegistrations);
+        }
+        if (usedSupabase || supabase) setCatalogSource('supabase');
+      } finally {
+        if (!isCancelled?.()) setIsLoadingCatalog(false);
+      }
+    },
+    [orderScope]
+  );
+
+  // Load Cafe MVP data from Supabase on mount & whenever authenticated identity/role/route scope changes
   useEffect(() => {
     let cancelled = false;
     void hydrateFromSupabase(() => cancelled);
@@ -632,7 +718,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       cancelled = true;
     };
-  }, [authUser?.id, userProfile?.role, hydrateFromSupabase]);
+  }, [hydrateFromSupabase]);
 
   // Load saved landmark addresses from `public.user_addresses` for the signed-in user
   useEffect(() => {
@@ -674,133 +760,171 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authUser]);
 
   const refreshOrdersFromSupabase = useCallback(async () => {
-    const remote = await fetchOrdersFromSupabase(storeLookup);
+    const remote = await fetchOrdersFromSupabase(orderScope, storeLookup);
     if (!remote) return;
     setOrders(remote);
-  }, [storeLookup]);
+  }, [orderScope, storeLookup]);
 
-  // Supabase Realtime Subscription on `orders` (INSERT + UPDATE), bound to current auth session
+  // Supabase Realtime Subscription on `orders` (INSERT + UPDATE), strictly scoped to `orderScope`
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || orderScope.mode === 'none') return;
+
+    const rowMatchesScope = (row: DbOrderRow): boolean => {
+      if (orderScope.mode === 'admin_all') return true;
+      if (orderScope.mode === 'customer') {
+        return Boolean(row.user_id && row.user_id === orderScope.userId);
+      }
+      if (orderScope.mode === 'shop') {
+        return Boolean(row.store_id && row.store_id === orderScope.storeId);
+      }
+      if (orderScope.mode === 'delivery') {
+        const dpId = orderScope.deliveryPartnerId;
+        if (!dpId) return false;
+        const st = normalizeOrderStatus(row.status || row.stage);
+        return row.delivery_partner_id === dpId || (st === 'accepted' && !row.delivery_partner_id);
+      }
+      return false;
+    };
+
+    const pgFilter =
+      orderScope.mode === 'customer'
+        ? `user_id=eq.${orderScope.userId}`
+        : orderScope.mode === 'shop'
+        ? `store_id=eq.${orderScope.storeId}`
+        : undefined;
+
+    const insertConfig = pgFilter
+      ? { event: 'INSERT' as const, schema: 'public', table: 'orders', filter: pgFilter }
+      : { event: 'INSERT' as const, schema: 'public', table: 'orders' };
+
+    const updateConfig = pgFilter
+      ? { event: 'UPDATE' as const, schema: 'public', table: 'orders', filter: pgFilter }
+      : { event: 'UPDATE' as const, schema: 'public', table: 'orders' };
 
     const channel = supabase
-      .channel(`asho-cafe-orders-realtime-${authUser?.id ?? 'anon'}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'orders' },
-        async (payload) => {
-          const inserted = payload.new as DbOrderRow;
-          if (!inserted?.id) return;
+      .channel(`asho-orders-rt-${orderScope.mode}-${authUser?.id ?? 'anon'}`)
+      .on('postgres_changes', insertConfig, async (payload) => {
+        const inserted = payload.new as DbOrderRow;
+        if (!inserted?.id || !rowMatchesScope(inserted)) return;
 
+        const lookup: Record<string, Store> = {};
+        storesRef.current.forEach((s) => {
+          lookup[s.id] = s;
+        });
+
+        // Fetch full order with order_items (wait briefly so order_items insert commits)
+        await new Promise((r) => setTimeout(r, 350));
+        const fullOrder =
+          (await fetchOrderByIdFromSupabase(inserted.id, orderScope, lookup)) ??
+          mapDbOrderRow(inserted, lookup);
+
+        setOrders((prev) => {
+          if (prev.some((o) => o.id === fullOrder.id)) {
+            return prev.map((o) => (o.id === fullOrder.id ? fullOrder : o));
+          }
+          return [fullOrder, ...prev];
+        });
+
+        // Only trigger loud incoming order alert modal on Admin/Shop scopes
+        if (
+          fullOrder.status === 'pending' &&
+          (orderScope.mode === 'admin_all' || orderScope.mode === 'shop')
+        ) {
+          setLatestIncomingOrder(fullOrder);
+        }
+      })
+      .on('postgres_changes', updateConfig, async (payload) => {
+        const updated = payload.new as DbOrderRow;
+        if (!updated?.id || !rowMatchesScope(updated)) return;
+        const nextStatus = normalizeOrderStatus(updated.status || updated.stage);
+
+        let existed = false;
+        setOrders((prev) => {
+          if (!prev.some((o) => o.id === updated.id)) return prev;
+          existed = true;
+          return prev.map((o) =>
+            o.id === updated.id
+              ? {
+                  ...o,
+                  status: nextStatus,
+                  stageTimestamps: updated.stage_timestamps ?? o.stageTimestamps,
+                  storeId: updated.store_id ?? o.storeId,
+                  deliveryPartnerId:
+                    updated.delivery_partner_id !== undefined
+                      ? updated.delivery_partner_id
+                      : o.deliveryPartnerId,
+                  rider_response:
+                    updated.rider_response !== undefined
+                      ? updated.rider_response
+                      : o.rider_response,
+                  rider:
+                    updated.rider && updated.rider.name
+                      ? {
+                          id: updated.delivery_partner_id ?? updated.rider.id,
+                          name: updated.rider.name,
+                          phone: updated.rider.phone ?? '',
+                        }
+                      : updated.delivery_partner_id === null
+                      ? null
+                      : o.rider,
+                  paymentStatus: updated.payment_status ?? o.paymentStatus,
+                  upiRef: updated.upi_ref ?? o.upiRef,
+                  paymentProofUrl: updated.payment_proof_url ?? o.paymentProofUrl,
+                  prep_time_minutes:
+                    updated.prep_time_minutes !== undefined
+                      ? updated.prep_time_minutes
+                      : o.prep_time_minutes,
+                  customerLat:
+                    updated.customer_lat !== undefined ? updated.customer_lat : o.customerLat,
+                  customerLng:
+                    updated.customer_lng !== undefined ? updated.customer_lng : o.customerLng,
+                  deliveryBoyRating:
+                    updated.delivery_boy_rating !== undefined
+                      ? updated.delivery_boy_rating
+                      : o.deliveryBoyRating,
+                  deliveryBoyFeedback:
+                    updated.delivery_boy_feedback !== undefined
+                      ? updated.delivery_boy_feedback
+                      : o.deliveryBoyFeedback,
+                  deliveryOtp:
+                    updated.delivery_otp !== undefined ? updated.delivery_otp : o.deliveryOtp,
+                  addressName:
+                    updated.address_name !== undefined ? updated.address_name : o.addressName,
+                  villageName: updated.address_name
+                    ? { en: updated.address_name, hi: updated.address_name }
+                    : o.villageName,
+                }
+              : o
+          );
+        });
+
+        // Clear incoming modal automatically if order status is no longer `pending`
+        if (nextStatus !== 'pending') {
+          setLatestIncomingOrder((prev) => (prev?.id === updated.id ? null : prev));
+        }
+
+        // If an order just became visible to this role (e.g., Cafe accepted an order -> now visible to Delivery Boys)
+        if (!existed) {
           const lookup: Record<string, Store> = {};
           storesRef.current.forEach((s) => {
             lookup[s.id] = s;
           });
-
-          // Fetch full order with order_items (wait briefly so order_items insert commits)
-          await new Promise((r) => setTimeout(r, 350));
-          const fullOrder =
-            (await fetchOrderByIdFromSupabase(inserted.id, lookup)) ??
-            mapDbOrderRow(inserted, lookup);
-
-          setOrders((prev) => {
-            if (prev.some((o) => o.id === fullOrder.id)) {
-              return prev.map((o) => (o.id === fullOrder.id ? fullOrder : o));
-            }
-            return [fullOrder, ...prev];
-          });
-
-          if (fullOrder.status === 'pending') {
-            setLatestIncomingOrder(fullOrder);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'orders' },
-        async (payload) => {
-          const updated = payload.new as DbOrderRow;
-          if (!updated?.id) return;
-          const nextStatus = normalizeOrderStatus(updated.status || updated.stage);
-
-          let existed = false;
-          setOrders((prev) => {
-            if (!prev.some((o) => o.id === updated.id)) return prev;
-            existed = true;
-            return prev.map((o) =>
-              o.id === updated.id
-                ? {
-                    ...o,
-                    status: nextStatus,
-                    stageTimestamps: updated.stage_timestamps ?? o.stageTimestamps,
-                    storeId: updated.store_id ?? o.storeId,
-                    deliveryPartnerId:
-                      updated.delivery_partner_id !== undefined
-                        ? updated.delivery_partner_id
-                        : o.deliveryPartnerId,
-                    rider:
-                      updated.rider && updated.rider.name
-                        ? {
-                            id: updated.delivery_partner_id ?? updated.rider.id,
-                            name: updated.rider.name,
-                            phone: updated.rider.phone ?? '',
-                          }
-                        : o.rider,
-                    paymentStatus: updated.payment_status ?? o.paymentStatus,
-                    upiRef: updated.upi_ref ?? o.upiRef,
-                    paymentProofUrl: updated.payment_proof_url ?? o.paymentProofUrl,
-                    customerLat:
-                      updated.customer_lat !== undefined ? updated.customer_lat : o.customerLat,
-                    customerLng:
-                      updated.customer_lng !== undefined ? updated.customer_lng : o.customerLng,
-                    deliveryBoyRating:
-                      updated.delivery_boy_rating !== undefined
-                        ? updated.delivery_boy_rating
-                        : o.deliveryBoyRating,
-                    deliveryBoyFeedback:
-                      updated.delivery_boy_feedback !== undefined
-                        ? updated.delivery_boy_feedback
-                        : o.deliveryBoyFeedback,
-                    deliveryOtp:
-                      updated.delivery_otp !== undefined ? updated.delivery_otp : o.deliveryOtp,
-                    addressName:
-                      updated.address_name !== undefined ? updated.address_name : o.addressName,
-                    villageName: updated.address_name
-                      ? { en: updated.address_name, hi: updated.address_name }
-                      : o.villageName,
-                  }
-                : o
+          const fullOrder = await fetchOrderByIdFromSupabase(updated.id, orderScope, lookup);
+          if (fullOrder) {
+            setOrders((prev) =>
+              prev.some((o) => o.id === fullOrder.id)
+                ? prev.map((o) => (o.id === fullOrder.id ? fullOrder : o))
+                : [fullOrder, ...prev]
             );
-          });
-
-          // Clear incoming modal automatically if order status is no longer `pending`
-          if (nextStatus !== 'pending') {
-            setLatestIncomingOrder((prev) => (prev?.id === updated.id ? null : prev));
-          }
-
-          // If an order just became visible to this role (e.g., Cafe accepted an order -> now visible to Delivery Boys)
-          if (!existed) {
-            const lookup: Record<string, Store> = {};
-            storesRef.current.forEach((s) => {
-              lookup[s.id] = s;
-            });
-            const fullOrder = await fetchOrderByIdFromSupabase(updated.id, lookup);
-            if (fullOrder) {
-              setOrders((prev) =>
-                prev.some((o) => o.id === fullOrder.id)
-                  ? prev.map((o) => (o.id === fullOrder.id ? fullOrder : o))
-                  : [fullOrder, ...prev]
-              );
-            }
           }
         }
-      )
+      })
       .subscribe();
 
     return () => {
       void supabase?.removeChannel(channel);
     };
-  }, [authUser?.id]);
+  }, [orderScope, authUser?.id]);
 
   const showToast = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -1214,12 +1338,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deliveryFee = cartSubtotal === 0 ? 0 : activeDeliveryQuote ? activeDeliveryQuote.deliveryFee : null;
   const grandTotal = cartSubtotal + (deliveryFee ?? 0);
 
-  // Place Cafe Order — Strictly persists directly to Supabase `orders` table (ZERO local dummy fallback)
+  // Place Cafe Order — Strictly requires signed-in user so `orders.user_id = auth.uid()` is ALWAYS saved
   const placeCartOrder = async (payload: CheckoutPayload): Promise<Order> => {
     setIsSubmittingOrder(true);
     try {
       if (!supabase) {
         const msg = 'Supabase database is not connected. Configure VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY to place orders.';
+        showToast(msg);
+        throw new Error(msg);
+      }
+
+      if (!authUser?.id) {
+        openAccountVerification();
+        const msg =
+          lang === 'hi'
+            ? 'ऑर्डर करने के लिए कृपया पहले साइन इन करें ताकि आपका ऑर्डर आपके अकाउंट में सुरक्षित रहे।'
+            : 'Please sign in first so your order is securely saved to your account.';
         showToast(msg);
         throw new Error(msg);
       }
@@ -1308,6 +1442,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nowTs = nowTimeString();
       const newOrder: Order = {
         id: rpcRes.serverOrder.id,
+        userId: authUser.id,
         createdAt: nowTs,
         createdAtIso: new Date().toISOString(),
         storeId: cafeStore.id,
@@ -1405,21 +1540,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const updateOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
+  const updateOrderStatus = async (
+    orderId: string,
+    nextStatus: OrderStatus,
+    options?: { prepTimeMinutes?: number | null }
+  ) => {
     if (!supabase) {
       showToast('Supabase is not connected.');
       return;
     }
     const target = orders.find((o) => o.id === orderId);
     const ts = nowTimeString();
-    const nextTimestamps: Partial<Record<OrderStatus, string>> = {
+    const nextTimestamps: OrderStageTimestamps = {
       ...(target?.stageTimestamps ?? {}),
       [nextStatus]: ts,
+      ...(nextStatus === 'preparing' ? { preparing_at: ts } : {}),
+      ...(nextStatus === 'ready' ? { ready_at: ts } : {}),
     };
+    const hasPrepTime = options && options.prepTimeMinutes !== undefined;
 
     const res = await updateOrderInSupabase(orderId, {
       status: nextStatus,
       stage_timestamps: nextTimestamps,
+      ...(hasPrepTime ? { prep_time_minutes: options.prepTimeMinutes } : {}),
     });
     if (!res.ok) {
       showToast(res.errorMessage || 'Failed to update order status in Supabase.');
@@ -1428,7 +1571,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setOrders((prev) =>
       prev.map((o) =>
-        o.id === orderId ? { ...o, status: nextStatus, stageTimestamps: nextTimestamps } : o
+        o.id === orderId
+          ? {
+              ...o,
+              status: nextStatus,
+              stageTimestamps: nextTimestamps,
+              ...(hasPrepTime ? { prep_time_minutes: options.prepTimeMinutes } : {}),
+            }
+          : o
       )
     );
 
@@ -1447,8 +1597,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const partner = partnerId ? deliveryPartners.find((p) => p.id === partnerId) : null;
     const riderObj = partner ? { id: partner.id, name: partner.name, phone: partner.phone } : null;
 
+    const nextRiderResponse: RiderResponse | null = partnerId ? 'pending' : null;
+
     const res = await updateOrderInSupabase(orderId, {
       delivery_partner_id: partnerId,
+      rider_response: nextRiderResponse,
       rider: riderObj ?? {},
     });
     if (!res.ok) {
@@ -1458,13 +1611,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setOrders((prev) =>
       prev.map((o) =>
-        o.id === orderId ? { ...o, deliveryPartnerId: partnerId, rider: riderObj } : o
+        o.id === orderId
+          ? {
+              ...o,
+              deliveryPartnerId: partnerId,
+              rider_response: nextRiderResponse,
+              rider: riderObj,
+            }
+          : o
       )
     );
 
     showToast(
       partner ? `Assigned ${partner.name} to ${orderId}` : `Unassigned rider from ${orderId}`
     );
+  };
+
+  const respondToRiderAssignment = async (
+    orderId: string,
+    response: 'accepted' | 'declined'
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      return { ok: false, errorMessage: 'Supabase is not connected.' };
+    }
+    const res = await riderRespondToAssignmentInSupabase(orderId, response);
+    if (!res.ok) {
+      return { ok: false, errorMessage: res.errorMessage || 'Could not save your response.' };
+    }
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? response === 'accepted'
+            ? { ...o, rider_response: 'accepted' }
+            : {
+                ...o,
+                rider_response: 'declined',
+                deliveryPartnerId: null,
+                rider: null,
+              }
+          : o
+      )
+    );
+    showToast(
+      response === 'accepted'
+        ? `Accepted assignment ${orderId}`
+        : `Declined assignment ${orderId}`
+    );
+    return { ok: true };
   };
 
   const assignOrderStore = async (orderId: string, storeId: string) => {
@@ -1600,7 +1794,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const cleanPhone = sanitizePhone(order.customerPhone);
     const ts = nowTimeString();
-    const nextTimestamps: Partial<Record<OrderStatus, string>> = {
+    const nextTimestamps: OrderStageTimestamps = {
       ...order.stageTimestamps,
       [params.nextStatus]: ts,
     };
@@ -1752,6 +1946,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? 'Global Free Delivery ENABLED by Admin.'
         : 'Global Free Delivery DISABLED (₹10/km distance fee active).'
     );
+  };
+
+  // Admin: Update Delivery Fee Settings (`delivery_rate_per_km` & `min_delivery_fee`)
+  const updateDeliveryFeeSettings = async (
+    ratePerKm: number,
+    minFee: number
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      return { ok: false, errorMessage: 'Supabase is not connected.' };
+    }
+    if (!Number.isFinite(ratePerKm) || ratePerKm < 0 || ratePerKm > 500) {
+      return { ok: false, errorMessage: '₹ per km must be between 0 and 500.' };
+    }
+    if (!Number.isFinite(minFee) || minFee < 0 || minFee > 1000) {
+      return { ok: false, errorMessage: 'Minimum delivery fee must be between 0 and 1000.' };
+    }
+
+    const res = await updateAppSettingsInSupabase({
+      deliveryRatePerKm: ratePerKm,
+      minDeliveryFee: minFee,
+    });
+    if (!res.ok) {
+      return { ok: false, errorMessage: res.errorMessage || 'Failed to save delivery fee settings.' };
+    }
+
+    setAppSettings((prev) => ({
+      ...prev,
+      deliveryRatePerKm: ratePerKm,
+      minDeliveryFee: minFee,
+    }));
+    showToast(`Delivery fees updated (₹${ratePerKm}/km, min ₹${minFee}).`);
+    return { ok: true };
   };
 
   // Admin: Update Cafe Coordinates (Origin for ₹10/km Haversine Fee & Maps Pin)
@@ -2114,6 +2340,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const setDeliveryPartnerOnlineStatus = async (
+    partnerId: string,
+    isOnline: boolean
+  ): Promise<{ ok: boolean; isOnline?: boolean; errorMessage?: string }> => {
+    if (!supabase) {
+      return { ok: false, errorMessage: 'Supabase is not connected.' };
+    }
+    const res = await setDeliveryPartnerOnlineStatusInSupabase(partnerId, isOnline);
+    if (!res.ok) {
+      return { ok: false, errorMessage: res.errorMessage || 'Could not update availability.' };
+    }
+    const confirmed = res.isOnline ?? isOnline;
+    setDeliveryPartners((prev) =>
+      prev.map((p) => (p.id === partnerId ? { ...p, is_online: confirmed } : p))
+    );
+    return { ok: true, isOnline: confirmed };
+  };
+
   const deleteDeliveryPartner = async (partnerId: string): Promise<{ ok: boolean }> => {
     if (!supabase) {
       showToast('Supabase is not connected.');
@@ -2410,6 +2654,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateOrderStatus,
         deliveryPartnerUpdateStatus,
         assignOrderDeliveryPartner,
+        respondToRiderAssignment,
         assignOrderStore,
         updateOrderPaymentStatus,
         refreshOrdersFromSupabase,
@@ -2418,6 +2663,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleCustomerDefaulter,
         activeCafeCoords,
         toggleGlobalFreeDelivery,
+        updateDeliveryFeeSettings,
         updateCafeLocation,
         updateUserPrivileges,
         submitPartnerRegistration,
@@ -2430,6 +2676,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteProduct,
         toggleProductStock,
         saveDeliveryPartner,
+        setDeliveryPartnerOnlineStatus,
         deleteDeliveryPartner,
         toast,
         showToast,

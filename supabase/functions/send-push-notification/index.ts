@@ -16,6 +16,8 @@ interface OrderRecord {
   id: string;
   user_id?: string | null;
   store_id?: string | null;
+  delivery_partner_id?: string | null;
+  rider_response?: string | null;
   customer_name?: string | null;
   customer_phone?: string | null;
   address_name?: string | null;
@@ -45,7 +47,7 @@ interface CustomBroadcastPayload {
 
 interface PushSubRow {
   id: string;
-  role: 'admin' | 'cafe_owner' | 'customer';
+  role: 'admin' | 'cafe_owner' | 'customer' | 'rider';
   endpoint: string;
   subscription: webpush.PushSubscription;
 }
@@ -87,6 +89,14 @@ function buildCustomerStatusNotification(order: OrderRecord): NotificationPayloa
       return {
         title: `Preparing Your Order • ${order.id}`,
         body: 'Your fresh order is being prepared in the cafe kitchen.',
+        url: '/account',
+        orderId: order.id,
+        tag: `asho-status-${order.id}`,
+      };
+    case 'ready':
+      return {
+        title: `Order Ready for Pickup • ${order.id}`,
+        body: 'Your order is packed and waiting for the delivery partner to pick up!',
         url: '/account',
         orderId: order.id,
         tag: `asho-status-${order.id}`,
@@ -369,44 +379,171 @@ Deno.serve(async (req: Request) => {
     }
 
     // ------------------------------------------------------------------------
-    // EVENT B: Order Status UPDATE -> Alert Customer
+    // EVENT B: Order UPDATE -> Rider Assignment Push &/or Customer Status Push
     // ------------------------------------------------------------------------
     else if (payload.type === 'UPDATE') {
       const prevStatus = (oldOrder?.status ?? '').toLowerCase();
       const nextStatus = (order.status ?? '').toLowerCase();
+      const statusChanged = Boolean(nextStatus && prevStatus !== nextStatus);
 
-      if (!nextStatus || prevStatus === nextStatus) {
+      const prevDpId = oldOrder?.delivery_partner_id ?? null;
+      const nextDpId = order.delivery_partner_id ?? null;
+      const prevRiderResp = (oldOrder?.rider_response ?? '').toLowerCase();
+      const nextRiderResp = (order.rider_response ?? '').toLowerCase();
+      const riderAssignedPending = Boolean(
+        nextDpId &&
+          nextRiderResp === 'pending' &&
+          (prevRiderResp !== 'pending' || prevDpId !== nextDpId)
+      );
+
+      if (!statusChanged && !riderAssignedPending) {
         return new Response(
-          JSON.stringify({ skipped: true, reason: 'Order status did not change' }),
+          JSON.stringify({ skipped: true, reason: 'No status or rider assignment change' }),
           { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
         );
       }
 
-      const customerMsg = buildCustomerStatusNotification(order);
-      if (!customerMsg) {
-        return new Response(
-          JSON.stringify({ skipped: true, reason: `No push template for status "${nextStatus}"` }),
-          { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
-        );
-      }
+      const jobs: { sub: PushSubRow; message: NotificationPayload }[] = [];
 
-      const cleanPhone = sanitizePhone10(order.customer_phone);
-      const filters: string[] = [];
-      if (order.user_id) filters.push(`user_id.eq.${order.user_id}`);
-      if (cleanPhone.length === 10) filters.push(`phone.eq.${cleanPhone}`);
+      // B1. Assigned Rider Alert (ONLY cafe name + customer area; NO full address or phone!)
+      if (riderAssignedPending && nextDpId) {
+        const [{ data: storeRow }, { data: cafeRow }, { data: dpRow }, { data: dpProfiles }] =
+          await Promise.all([
+            order.store_id
+              ? supabaseAdmin
+                  .from('stores')
+                  .select('name_en')
+                  .eq('id', order.store_id)
+                  .maybeSingle()
+              : Promise.resolve({ data: null }),
+            order.store_id
+              ? supabaseAdmin
+                  .from('cafes')
+                  .select('name')
+                  .eq('id', order.store_id)
+                  .maybeSingle()
+              : Promise.resolve({ data: null }),
+            supabaseAdmin
+              .from('delivery_partners')
+              .select('phone')
+              .eq('id', nextDpId)
+              .maybeSingle(),
+            supabaseAdmin
+              .from('profiles')
+              .select('id')
+              .eq('delivery_partner_id', nextDpId),
+          ]);
 
-      if (filters.length > 0) {
-        const { data: custSubs, error: subErr } = await supabaseAdmin
+        const cafeName =
+          (storeRow as { name_en?: string } | null)?.name_en?.trim() ||
+          (cafeRow as { name?: string } | null)?.name?.trim() ||
+          'ChahaChillum Cafe';
+        const customerArea =
+          order.address_name?.trim() || order.village_name_en?.trim() || 'Nearby area';
+
+        const riderOrFilters: string[] = [`delivery_partner_id.eq.${nextDpId}`];
+        const linkedProfileIds = (dpProfiles ?? [])
+          .map((p: { id?: string }) => p.id)
+          .filter((id): id is string => Boolean(id));
+        if (linkedProfileIds.length > 0) {
+          riderOrFilters.push(`user_id.in.(${linkedProfileIds.join(',')})`);
+        }
+        const dpPhone = sanitizePhone10((dpRow as { phone?: string } | null)?.phone);
+        if (dpPhone.length === 10) {
+          riderOrFilters.push(`phone.eq.${dpPhone}`);
+        }
+
+        const { data: riderSubs, error: riderSubErr } = await supabaseAdmin
           .from('push_subscriptions')
           .select('id, role, endpoint, subscription')
-          .eq('role', 'customer')
-          .or(filters.join(','));
+          .eq('role', 'rider')
+          .or(riderOrFilters.join(','));
 
-        if (subErr) throw subErr;
-        targets = (custSubs ?? []) as PushSubRow[];
+        if (riderSubErr) throw riderSubErr;
+
+        const seenRiderEndpoints = new Set<string>();
+        const riderMsg: NotificationPayload = {
+          title: 'New delivery request',
+          body: `${cafeName} • ${customerArea}`,
+          url: '/delivery',
+          orderId: order.id,
+          tag: `asho-rider-assign-${order.id}`,
+          requireInteraction: true,
+        };
+
+        for (const sub of (riderSubs ?? []) as PushSubRow[]) {
+          if (sub.endpoint && !seenRiderEndpoints.has(sub.endpoint)) {
+            seenRiderEndpoints.add(sub.endpoint);
+            jobs.push({ sub, message: riderMsg });
+          }
+        }
       }
 
-      buildMessageForTarget = () => customerMsg;
+      // B2. Customer Order Status Update Alert
+      if (statusChanged) {
+        const customerMsg = buildCustomerStatusNotification(order);
+        if (customerMsg) {
+          const cleanPhone = sanitizePhone10(order.customer_phone);
+          const filters: string[] = [];
+          if (order.user_id) filters.push(`user_id.eq.${order.user_id}`);
+          if (cleanPhone.length === 10) filters.push(`phone.eq.${cleanPhone}`);
+
+          if (filters.length > 0) {
+            const { data: custSubs, error: subErr } = await supabaseAdmin
+              .from('push_subscriptions')
+              .select('id, role, endpoint, subscription')
+              .eq('role', 'customer')
+              .or(filters.join(','));
+
+            if (subErr) throw subErr;
+            for (const sub of (custSubs ?? []) as PushSubRow[]) {
+              jobs.push({ sub, message: customerMsg });
+            }
+          }
+        }
+      }
+
+      const expiredUpdateIds: string[] = [];
+      let updateSent = 0;
+      let updateFailed = 0;
+
+      await Promise.all(
+        jobs.map(async ({ sub, message }) => {
+          try {
+            await webpush.sendNotification(sub.subscription, JSON.stringify(message), {
+              TTL: 60 * 60,
+              urgency: message.requireInteraction ? 'high' : 'normal',
+            });
+            updateSent += 1;
+          } catch (err) {
+            updateFailed += 1;
+            const statusCode = (err as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              expiredUpdateIds.push(sub.id);
+            } else {
+              console.error('Web push dispatch error:', statusCode, err);
+            }
+          }
+        })
+      );
+
+      if (expiredUpdateIds.length > 0) {
+        await supabaseAdmin.from('push_subscriptions').delete().in('id', expiredUpdateIds);
+      }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          event: payload.type,
+          orderId: order.id,
+          riderAssignedPending,
+          statusChanged,
+          sent: updateSent,
+          failed: updateFailed,
+          pruned: expiredUpdateIds.length,
+        }),
+        { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+      );
     }
 
     // ------------------------------------------------------------------------

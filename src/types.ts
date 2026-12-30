@@ -74,9 +74,18 @@ export type AppTab = 'home' | 'menu' | 'cart' | 'account';
 export type OrderStatus =
   | 'pending'
   | 'accepted'
+  | 'preparing'
+  | 'ready'
   | 'picked_up'
   | 'delivered'
   | 'cancelled';
+
+export type OrderStageTimestamps = Partial<Record<OrderStatus, string>> & {
+  preparing_at?: string;
+  ready_at?: string;
+};
+
+export type RiderResponse = 'pending' | 'accepted' | 'declined';
 
 export type PaymentMode = 'cod' | 'upi';
 
@@ -133,6 +142,10 @@ export interface DeliveryPartner {
   avgRating: number;
   totalRatings: number;
   isActive: boolean;
+  is_online?: boolean | null;
+  last_lat?: number | null;
+  last_lng?: number | null;
+  last_location_at?: string | null;
   createdAt?: string;
 }
 
@@ -202,12 +215,14 @@ export interface PromoValidationResult {
 
 export interface Order {
   id: string;
+  userId?: string | null;
   createdAt: string;
   createdAtIso?: string;
   storeId: string;
   storeName: BilingualText;
   storePhone: string;
   deliveryPartnerId?: string | null;
+  rider_response?: RiderResponse | null;
   villageId: string;
   villageName: BilingualText;
   addressName?: string | null;
@@ -219,7 +234,7 @@ export interface Order {
   upiRef?: string;
   paymentProofUrl?: string;
   status: OrderStatus;
-  stageTimestamps: Partial<Record<OrderStatus, string>>;
+  stageTimestamps: OrderStageTimestamps;
   items: OrderItemSnapshot[];
   subtotal: number;
   deliveryFee: number;
@@ -234,6 +249,7 @@ export interface Order {
   deliveryOtp?: string | null;
   total: number;
   etaRange: string;
+  prep_time_minutes?: number | null;
   rider?: {
     id?: string;
     name: string;

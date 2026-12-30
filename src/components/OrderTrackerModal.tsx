@@ -1,15 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bike,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChefHat,
   ClipboardCheck,
   Clock,
   Copy,
+  ExternalLink,
   Home,
   KeyRound,
+  MapPin,
   MessageCircle,
+  PackageCheck,
   Phone,
   Star,
   X,
@@ -21,6 +25,8 @@ import { buildOrderWhatsAppUrl, formatWhatsAppOrderSummary } from '../utils/what
 import { buildUpiIntentUrl, DEFAULT_UPI_ID } from '../utils/upi';
 import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 import { formatScheduledFor } from '../utils/schedule';
+import { buildGoogleMapsUrl } from '../config/cafeLocation';
+import { fetchOrderRiderLocation, RiderLocationSnapshot } from '../lib/supabaseService';
 
 const TRACKER_STEPS: {
   id: Exclude<OrderStatus, 'cancelled'>;
@@ -38,7 +44,19 @@ const TRACKER_STEPS: {
     id: 'accepted',
     icon: ClipboardCheck,
     title: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
-    subtitle: { en: 'Cafe accepted & preparing your order', hi: 'कैफ़े ने ऑर्डर कन्फर्म किया' },
+    subtitle: { en: 'Cafe confirmed your order', hi: 'कैफ़े ने ऑर्डर कन्फर्म किया' },
+  },
+  {
+    id: 'preparing',
+    icon: ChefHat,
+    title: { en: 'Preparing', hi: 'तैयार हो रहा है' },
+    subtitle: { en: 'Freshly cooking in the cafe kitchen', hi: 'कैफ़े किचन में ताज़ा बन रहा है' },
+  },
+  {
+    id: 'ready',
+    icon: PackageCheck,
+    title: { en: 'Ready for Pickup', hi: 'पिकअप के लिए तैयार' },
+    subtitle: { en: 'Packed & waiting for delivery partner', hi: 'पैक हो गया है, राइडर का इंतज़ार' },
   },
   {
     id: 'picked_up',
@@ -68,9 +86,57 @@ export const OrderTrackerModal: React.FC = () => {
   const [selectedStars, setSelectedStars] = useState<number>(5);
   const [feedback, setFeedback] = useState<string>('');
   const [isSubmittingRating, setIsSubmittingRating] = useState(false);
+  const [riderLocation, setRiderLocation] = useState<RiderLocationSnapshot | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const order = orders.find((o) => o.id === activeTrackerOrderId);
+  const trackedOrderId = order?.id ?? null;
+  const shouldPollRiderLocation = Boolean(
+    order &&
+      (order.deliveryPartnerId || order.rider?.name) &&
+      order.status !== 'delivered' &&
+      order.status !== 'cancelled'
+  );
+
+  useEffect(() => {
+    if (!trackedOrderId || !shouldPollRiderLocation) {
+      setRiderLocation(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadLocation = () => {
+      void fetchOrderRiderLocation(trackedOrderId).then((loc) => {
+        if (cancelled) return;
+        setRiderLocation(loc);
+        setNowMs(Date.now());
+      });
+    };
+
+    loadLocation();
+    const timer = window.setInterval(loadLocation, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [trackedOrderId, shouldPollRiderLocation]);
+
   if (!order) return null;
+
+  const recentRiderLocation = (() => {
+    if (!riderLocation) return null;
+    const ts = Date.parse(riderLocation.last_location_at);
+    if (!Number.isFinite(ts)) return null;
+    const ageMs = nowMs - ts;
+    if (ageMs < -30_000 || ageMs > 2 * 60 * 1000) return null;
+    const ageMins = Math.floor(Math.max(0, ageMs) / 60_000);
+    const label = ageMins < 1 ? 'just now' : `${ageMins} min ago`;
+    return {
+      lat: riderLocation.last_lat,
+      lng: riderLocation.last_lng,
+      label,
+    };
+  })();
 
   const isCancelled = order.status === 'cancelled';
   const currentIdx = TRACKER_STEPS.findIndex((s) => s.id === order.status);
@@ -218,7 +284,12 @@ export const OrderTrackerModal: React.FC = () => {
                 const Icon = st.icon;
                 const isDone = idx <= currentIdx;
                 const isCurrent = idx === currentIdx;
-                const ts = order.stageTimestamps[st.id];
+                const ts =
+                  st.id === 'preparing'
+                    ? order.stageTimestamps.preparing_at ?? order.stageTimestamps.preparing
+                    : st.id === 'ready'
+                    ? order.stageTimestamps.ready_at ?? order.stageTimestamps.ready
+                    : order.stageTimestamps[st.id];
 
                 return (
                   <div key={st.id} className="relative flex items-start gap-3">
@@ -262,6 +333,14 @@ export const OrderTrackerModal: React.FC = () => {
                         )}
                       </div>
                       <p className="text-[11px] text-[#6B7280]">{st.subtitle[lang]}</p>
+                      {(st.id === 'accepted' || st.id === 'preparing') &&
+                        order.prep_time_minutes != null && (
+                          <p className="text-[11px] font-semibold text-[#C2410C] mt-0.5 tabular-nums">
+                            {lang === 'hi'
+                              ? `लगभग ${order.prep_time_minutes} मिनट में तैयार`
+                              : `Ready in about ${order.prep_time_minutes} min`}
+                          </p>
+                        )}
                     </div>
                   </div>
                 );
@@ -271,26 +350,48 @@ export const OrderTrackerModal: React.FC = () => {
 
           {/* Compact 1-Tap Call Delivery Partner Card */}
           {order.rider?.name && (
-            <div className="card-surface rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0">
-                  <Bike className="w-4 h-4" />
+            <div className="card-surface rounded-2xl px-4 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#F0FDF4] text-[#15803D] flex items-center justify-center shrink-0">
+                    <Bike className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-[#6B7280]">Delivery Partner</p>
+                    <p className="text-[13px] font-bold text-[#111827] truncate">
+                      {order.rider.name}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] text-[#6B7280]">Delivery Partner</p>
-                  <p className="text-[13px] font-bold text-[#111827] truncate">
-                    {order.rider.name}
-                  </p>
-                </div>
+                {order.rider.phone && (
+                  <a
+                    href={`tel:${order.rider.phone}`}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Delivery Partner</span>
+                  </a>
+                )}
               </div>
-              {order.rider.phone && (
-                <a
-                  href={`tel:${order.rider.phone}`}
-                  className="shrink-0 px-3.5 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>Call Delivery Partner</span>
-                </a>
+
+              {recentRiderLocation && (
+                <div className="pt-2 border-t border-[#E8ECF0] flex items-center justify-between gap-2 text-[12px]">
+                  <span className="text-[#374151] inline-flex items-center gap-1.5 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                    <span className="truncate">
+                      Rider was last seen <strong>{recentRiderLocation.label}</strong>
+                    </span>
+                  </span>
+                  <a
+                    href={buildGoogleMapsUrl(recentRiderLocation.lat, recentRiderLocation.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 font-semibold text-[#EA580C] hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>View on map</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
               )}
             </div>
           )}

@@ -20,6 +20,8 @@ import { Store } from '../types';
 const STATUS_LABELS: Record<string, { en: string; hi: string }> = {
   pending: { en: 'Order Placed', hi: 'ऑर्डर प्राप्त' },
   accepted: { en: 'Accepted by Cafe', hi: 'कैफ़े ने स्वीकार किया' },
+  preparing: { en: 'Preparing', hi: 'तैयार हो रहा है' },
+  ready: { en: 'Ready for Pickup', hi: 'पिकअप के लिए तैयार' },
   picked_up: { en: 'Picked Up by Rider', hi: 'डिलीवरी बॉय ने पिकअप किया' },
   delivered: { en: 'Delivered', hi: 'डिलीवर हो गया' },
   cancelled: { en: 'Cancelled', hi: 'रद्द हुआ' },

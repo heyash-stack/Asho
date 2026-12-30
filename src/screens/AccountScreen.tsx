@@ -29,6 +29,8 @@ import { sanitizeRating, sanitizeText } from '../utils/sanitize';
 const STATUS_PILL: Record<OrderStatus, { label: { en: string; hi: string }; cls: string }> = {
   pending: { label: { en: 'Order Placed', hi: 'प्राप्त' }, cls: 'bg-[#FFF7ED] text-[#C2410C]' },
   accepted: { label: { en: 'Accepted', hi: 'स्वीकृत' }, cls: 'bg-blue-50 text-blue-700' },
+  preparing: { label: { en: 'Preparing', hi: 'बन रहा है' }, cls: 'bg-amber-50 text-amber-700' },
+  ready: { label: { en: 'Ready', hi: 'तैयार' }, cls: 'bg-teal-50 text-teal-700' },
   picked_up: {
     label: { en: 'Picked Up', hi: 'पिकअप हुआ' },
     cls: 'bg-indigo-50 text-indigo-700',
@@ -286,6 +288,8 @@ export const AccountScreen: React.FC = () => {
               const isActiveOrder =
                 order.status === 'pending' ||
                 order.status === 'accepted' ||
+                order.status === 'preparing' ||
+                order.status === 'ready' ||
                 order.status === 'picked_up';
               const needsRating = order.status === 'delivered' && order.deliveryBoyRating == null;
               const stars = starDrafts[order.id] ?? 5;

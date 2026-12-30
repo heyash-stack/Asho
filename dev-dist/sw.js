@@ -69,6 +69,7 @@ if (!self.define) {
 }
 define(['./workbox-5ccb27be'], (function (workbox) { 'use strict';
 
+  importScripts("/service-worker.js");
   self.skipWaiting();
   workbox.clientsClaim();
   /**
@@ -78,12 +79,12 @@ define(['./workbox-5ccb27be'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.rkaj4rfvaec"
+    "revision": "0.9un9oiubo38"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//]
+    denylist: [/^\/api\//, /^\/service-worker\.js$/]
   }));
   workbox.registerRoute(({
     url

@@ -85,6 +85,8 @@ export const ASHO_SUPPORT_PHONE = '7037313650';
 const CUSTOMER_STATUS_LABELS: Record<Order['status'], string> = {
   pending: 'Received (Awaiting Confirmation)',
   accepted: 'Confirmed',
+  preparing: 'Preparing in Kitchen',
+  ready: 'Ready for Pickup',
   picked_up: 'Out for Delivery',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
@@ -93,6 +95,8 @@ const CUSTOMER_STATUS_LABELS: Record<Order['status'], string> = {
 const CUSTOMER_STATUS_EMOJI: Record<Order['status'], string> = {
   pending: '🕒',
   accepted: '✅',
+  preparing: '👨‍🍳',
+  ready: '📦',
   picked_up: '🛵',
   delivered: '🎉',
   cancelled: '❌',

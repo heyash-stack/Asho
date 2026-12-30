@@ -54,6 +54,8 @@ import {
 const ORDER_STATUSES: { id: OrderStatus; label: string; cls: string }[] = [
   { id: 'pending', label: 'Pending', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
   { id: 'accepted', label: 'Accepted', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'preparing', label: 'Preparing', cls: 'bg-amber-50 text-amber-700' },
+  { id: 'ready', label: 'Ready', cls: 'bg-teal-50 text-teal-700' },
   { id: 'picked_up', label: 'Picked Up', cls: 'bg-indigo-50 text-indigo-700' },
   { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
   { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
@@ -97,6 +99,7 @@ export const AdminScreen: React.FC = () => {
     toggleCustomerDefaulter,
     activeCafeCoords,
     toggleGlobalFreeDelivery,
+    updateDeliveryFeeSettings,
     updateCafeLocation,
     updateUserPrivileges,
     reviewPartnerRegistration,
@@ -172,6 +175,79 @@ export const AdminScreen: React.FC = () => {
   const [lngDraft, setLngDraft] = useState<string>(() => String(activeCafeCoords.lng));
   const [coordsError, setCoordsError] = useState('');
   const [isSavingCoords, setIsSavingCoords] = useState(false);
+
+  const [ratePerKmDraft, setRatePerKmDraft] = useState<string>(() =>
+    String(appSettings.deliveryRatePerKm)
+  );
+  const [minFeeDraft, setMinFeeDraft] = useState<string>(() =>
+    String(appSettings.minDeliveryFee)
+  );
+  const [feeSaveError, setFeeSaveError] = useState('');
+  const [feeSaveSuccess, setFeeSaveSuccess] = useState('');
+  const [isSavingFees, setIsSavingFees] = useState(false);
+
+  useEffect(() => {
+    setRatePerKmDraft(String(appSettings.deliveryRatePerKm));
+    setMinFeeDraft(String(appSettings.minDeliveryFee));
+  }, [appSettings.deliveryRatePerKm, appSettings.minDeliveryFee]);
+
+  const feeValidation = useMemo(() => {
+    const rateRaw = ratePerKmDraft.trim();
+    const minRaw = minFeeDraft.trim();
+    const rateNum = rateRaw === '' ? NaN : Number(rateRaw);
+    const minNum = minRaw === '' ? NaN : Number(minRaw);
+
+    let rateError = '';
+    if (!Number.isFinite(rateNum)) {
+      rateError = 'Enter a valid number.';
+    } else if (rateNum < 0 || rateNum > 500) {
+      rateError = 'Must be between 0 and 500.';
+    }
+
+    let minError = '';
+    if (!Number.isFinite(minNum)) {
+      minError = 'Enter a valid number.';
+    } else if (minNum < 0 || minNum > 1000) {
+      minError = 'Must be between 0 and 1000.';
+    }
+
+    return {
+      rateNum,
+      minNum,
+      rateError,
+      minError,
+      isValid: !rateError && !minError,
+    };
+  }, [ratePerKmDraft, minFeeDraft]);
+
+  const handleSaveDeliveryFees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feeValidation.isValid || isSavingFees) return;
+    setFeeSaveError('');
+    setFeeSaveSuccess('');
+    setIsSavingFees(true);
+    try {
+      const res = await updateDeliveryFeeSettings(
+        feeValidation.rateNum,
+        feeValidation.minNum
+      );
+      if (!res.ok) {
+        setRatePerKmDraft(String(appSettings.deliveryRatePerKm));
+        setMinFeeDraft(String(appSettings.minDeliveryFee));
+        setFeeSaveError(res.errorMessage || 'Could not save delivery fee settings.');
+        return;
+      }
+      setFeeSaveSuccess('Delivery fee settings saved.');
+    } catch (err) {
+      setRatePerKmDraft(String(appSettings.deliveryRatePerKm));
+      setMinFeeDraft(String(appSettings.minDeliveryFee));
+      setFeeSaveError(
+        err instanceof Error ? err.message : 'Could not save delivery fee settings.'
+      );
+    } finally {
+      setIsSavingFees(false);
+    }
+  };
 
   useEffect(() => {
     setLatDraft(String(activeCafeCoords.lat));
@@ -1609,6 +1685,110 @@ export const AdminScreen: React.FC = () => {
                 {appSettings.freeDeliveryEnabled ? 'Free Delivery: ENABLED' : 'Free Delivery: OFF'}
               </button>
             </div>
+
+            {/* Admin Delivery Fee Settings Card (`delivery_rate_per_km` & `min_delivery_fee`) */}
+            <form
+              noValidate
+              onSubmit={(e) => void handleSaveDeliveryFees(e)}
+              className="card-surface rounded-2xl p-4 space-y-3 max-w-xl"
+            >
+              <div>
+                <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-[#15803D]" />
+                  Delivery Fee Settings
+                </h2>
+                <p className="text-[12px] text-[#6B7280] mt-0.5">
+                  Configure the distance rate and minimum delivery fee used when Free Delivery is
+                  OFF. Current saved: ₹{appSettings.deliveryRatePerKm}/km • min ₹
+                  {appSettings.minDeliveryFee}.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="admin-rate-per-km"
+                    className="block text-[12px] font-medium text-[#6B7280] mb-1"
+                  >
+                    ₹ per km (0 – 500)
+                  </label>
+                  <input
+                    id="admin-rate-per-km"
+                    type="number"
+                    min={0}
+                    max={500}
+                    step="any"
+                    value={ratePerKmDraft}
+                    onChange={(e) => {
+                      setRatePerKmDraft(e.target.value);
+                      if (feeSaveError) setFeeSaveError('');
+                      if (feeSaveSuccess) setFeeSaveSuccess('');
+                    }}
+                    className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-semibold text-[#111827] tabular-nums focus:outline-none focus:border-[#15803D]"
+                  />
+                  {feeValidation.rateError && (
+                    <p role="alert" className="text-[11px] font-medium text-[#991B1B] mt-1">
+                      {feeValidation.rateError}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-min-delivery-fee"
+                    className="block text-[12px] font-medium text-[#6B7280] mb-1"
+                  >
+                    Minimum delivery fee (₹) (0 – 1000)
+                  </label>
+                  <input
+                    id="admin-min-delivery-fee"
+                    type="number"
+                    min={0}
+                    max={1000}
+                    step="any"
+                    value={minFeeDraft}
+                    onChange={(e) => {
+                      setMinFeeDraft(e.target.value);
+                      if (feeSaveError) setFeeSaveError('');
+                      if (feeSaveSuccess) setFeeSaveSuccess('');
+                    }}
+                    className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3 py-2 text-[13px] font-semibold text-[#111827] tabular-nums focus:outline-none focus:border-[#15803D]"
+                  />
+                  {feeValidation.minError && (
+                    <p role="alert" className="text-[11px] font-medium text-[#991B1B] mt-1">
+                      {feeValidation.minError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {feeSaveError && (
+                <p
+                  role="alert"
+                  className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2"
+                >
+                  {feeSaveError}
+                </p>
+              )}
+
+              {feeSaveSuccess && (
+                <p
+                  role="status"
+                  className="text-[12px] font-medium text-[#15803D] bg-[#F0FDF4] border border-green-200 rounded-xl px-3 py-2"
+                >
+                  {feeSaveSuccess}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={!feeValidation.isValid || isSavingFees}
+                className="px-4 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-55 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition"
+              >
+                {isSavingFees && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSavingFees ? 'Saving...' : 'Save Delivery Fees'}</span>
+              </button>
+            </form>
 
             {/* Registered Auth Users (`public.profiles`) — Per-User COD & Free Delivery Toggles */}
             <div className="space-y-3">

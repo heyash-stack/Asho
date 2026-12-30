@@ -222,14 +222,13 @@ export const TwoStepVerificationModal: React.FC = () => {
       };
     }
 
-    const shouldCreateUser = authMode === 'signup';
     const hasMeta = Boolean(metadata && Object.keys(metadata).length > 0);
 
     if (target.channel === 'email') {
       const { error: otpErr } = await supabase.auth.signInWithOtp({
         email: target.email,
         options: {
-          shouldCreateUser,
+          shouldCreateUser: true,
           ...(hasMeta ? { data: metadata } : {}),
         },
       });
@@ -243,7 +242,7 @@ export const TwoStepVerificationModal: React.FC = () => {
     const { error: phoneErr } = await supabase.auth.signInWithOtp({
       phone: target.e164,
       options: {
-        shouldCreateUser,
+        shouldCreateUser: true,
         ...(hasMeta ? { data: metadata } : {}),
       },
     });
@@ -421,24 +420,11 @@ export const TwoStepVerificationModal: React.FC = () => {
       } | null = null;
 
       if (pendingTarget.channel === 'email') {
-        let { data, error: verifyErr } = await supabase.auth.verifyOtp({
+        const { data, error: verifyErr } = await supabase.auth.verifyOtp({
           email: pendingTarget.email,
           token: cleanToken,
           type: 'email',
         });
-
-        // Fallback if project email OTP template expects type `'signup'` on brand-new accounts
-        if (verifyErr && authMode === 'signup') {
-          const retry = await supabase.auth.verifyOtp({
-            email: pendingTarget.email,
-            token: cleanToken,
-            type: 'signup',
-          });
-          if (!retry.error) {
-            data = retry.data;
-            verifyErr = null;
-          }
-        }
 
         if (verifyErr) {
           setError(formatOtpAuthError(verifyErr.message, 'email', lang));

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -31,8 +31,16 @@ import { buildCustomerStatusUpdateUrl } from '../utils/whatsapp';
 import { formatScheduledFor } from '../utils/schedule';
 import {
   DeliveryPartnerTodaySummary,
+  fetchDeliveryPartnerOnlineStatus,
   fetchDeliveryPartnerTodaySummary,
+  updateDeliveryPartnerLocationInSupabase,
 } from '../lib/supabaseService';
+import {
+  getNotificationPermission,
+  isPushSupported,
+  isVapidConfigured,
+  subscribeToPushNotifications,
+} from '../utils/pushNotifications';
 
 const QUICK_REASONS = [
   'Smooth delivery',
@@ -51,6 +59,8 @@ export const DeliveryPanelScreen: React.FC = () => {
     getCustomerByPhone,
     deliveryPartnerUpdateStatus,
     submitDeliveryCustomerRating,
+    setDeliveryPartnerOnlineStatus,
+    respondToRiderAssignment,
     refreshOrdersFromSupabase,
     authUser,
     userProfile,
@@ -95,6 +105,149 @@ export const DeliveryPanelScreen: React.FC = () => {
 
   const activePartnerId = partner?.id ?? userProfile?.deliveryPartnerId ?? null;
 
+  const [isOnline, setIsOnline] = useState<boolean>(false);
+  const [isTogglingOnline, setIsTogglingOnline] = useState<boolean>(false);
+  const [onlineError, setOnlineError] = useState<string>('');
+  const [locationError, setLocationError] = useState<string>('');
+  const [pushNotice, setPushNotice] = useState<string>('');
+  const lastLocationSentRef = useRef<number>(0);
+
+  // Subscribe rider device for Web Push when online (non-blocking)
+  useEffect(() => {
+    if (!partner?.id || !isOnline) {
+      setPushNotice('');
+      return;
+    }
+    if (!isPushSupported() || !isVapidConfigured()) return;
+
+    const currentPerm = getNotificationPermission();
+    if (currentPerm === 'denied') {
+      setPushNotice(
+        'Notifications are blocked. Allow notifications in browser settings to receive new delivery alerts.'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    void subscribeToPushNotifications({
+      role: 'rider',
+      phone: partner.phone,
+      deliveryPartnerId: partner.id,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setPushNotice('');
+      } else if (res.permission === 'denied') {
+        setPushNotice(
+          'Notifications are blocked. Allow notifications in browser settings to receive new delivery alerts.'
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [partner?.id, partner?.phone, isOnline]);
+
+  const hasActivePickedUpOrder = useMemo(() => {
+    if (!partner?.id) return false;
+    return orders.some(
+      (o) =>
+        o.status === 'picked_up' &&
+        o.rider_response === 'accepted' &&
+        (o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone)
+    );
+  }, [orders, partner?.id, partner?.phone]);
+
+  // Broadcast live rider GPS every 10s while carrying an accepted picked_up order & online
+  useEffect(() => {
+    if (!partner?.id || !isOnline || !hasActivePickedUpOrder) {
+      setLocationError('');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Location is off. Turn on location so the customer can track you.');
+      return;
+    }
+
+    const partnerId = partner.id;
+    let cancelled = false;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (cancelled) return;
+        setLocationError('');
+        const now = Date.now();
+        if (now - lastLocationSentRef.current < 10_000) return;
+        lastLocationSentRef.current = now;
+        void updateDeliveryPartnerLocationInSupabase(
+          partnerId,
+          pos.coords.latitude,
+          pos.coords.longitude
+        );
+      },
+      (err) => {
+        if (cancelled) return;
+        if (err.code === err.PERMISSION_DENIED || err.code === err.POSITION_UNAVAILABLE) {
+          setLocationError('Location is off. Turn on location so the customer can track you.');
+        } else {
+          setLocationError('Location is off. Turn on location so the customer can track you.');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 }
+    );
+
+    return () => {
+      cancelled = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [partner?.id, isOnline, hasActivePickedUpOrder]);
+
+  // Keep toggle in sync with `partner.is_online` and fetch fresh DB status on reopen
+  useEffect(() => {
+    if (!partner?.id) {
+      setIsOnline(false);
+      return;
+    }
+    setIsOnline(Boolean(partner.is_online));
+
+    let cancelled = false;
+    void fetchDeliveryPartnerOnlineStatus(partner.id).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.isOnline !== undefined) {
+        setIsOnline(res.isOnline);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [partner?.id, partner?.is_online]);
+
+  const handleToggleOnline = async () => {
+    if (!partner?.id || isTogglingOnline) return;
+    const prev = isOnline;
+    const next = !prev;
+    setOnlineError('');
+    setIsOnline(next);
+    setIsTogglingOnline(true);
+    try {
+      const res = await setDeliveryPartnerOnlineStatus(partner.id, next);
+      if (!res.ok) {
+        setIsOnline(prev);
+        setOnlineError(res.errorMessage || 'Failed to update status. Please try again.');
+        return;
+      }
+      setIsOnline(res.isOnline ?? next);
+    } catch (err) {
+      setIsOnline(prev);
+      setOnlineError(
+        err instanceof Error ? err.message : 'Failed to update status. Please try again.'
+      );
+    } finally {
+      setIsTogglingOnline(false);
+    }
+  };
+
   const loadTodaySummary = useCallback(async () => {
     setIsLoadingSummary(true);
     try {
@@ -119,18 +272,76 @@ export const DeliveryPanelScreen: React.FC = () => {
     void loadTodaySummary();
   }, [activePartnerId, isAdmin, deliveredCountTrigger, loadTodaySummary]);
 
+  const [respondingState, setRespondingState] = useState<{
+    orderId: string;
+    action: 'accepted' | 'declined';
+  } | null>(null);
+  const [assignmentErrors, setAssignmentErrors] = useState<Record<string, string>>({});
+
+  const handleAssignmentResponse = async (
+    orderId: string,
+    response: 'accepted' | 'declined'
+  ) => {
+    if (respondingState) return;
+    setAssignmentErrors((prev) => {
+      if (!prev[orderId]) return prev;
+      const next = { ...prev };
+      delete next[orderId];
+      return next;
+    });
+    setRespondingState({ orderId, action: response });
+    try {
+      const res = await respondToRiderAssignment(orderId, response);
+      if (!res.ok) {
+        setAssignmentErrors((prev) => ({
+          ...prev,
+          [orderId]: res.errorMessage || 'Failed to update assignment. Please try again.',
+        }));
+      }
+    } catch (err) {
+      setAssignmentErrors((prev) => ({
+        ...prev,
+        [orderId]:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update assignment. Please try again.',
+      }));
+    } finally {
+      setRespondingState(null);
+    }
+  };
+
+  const newAssignments = useMemo(() => {
+    return orders.filter((o) => {
+      if (o.status === 'delivered' || o.status === 'cancelled') return false;
+      if (o.rider_response !== 'pending') return false;
+      if (!o.deliveryPartnerId) return false;
+      if (isAdmin) return true;
+      if (!partner) return false;
+      return o.deliveryPartnerId === partner.id;
+    });
+  }, [orders, partner, isAdmin]);
+
   const myOrders = useMemo(() => {
+    const pendingIds = new Set(newAssignments.map((o) => o.id));
     return orders.filter((o) => {
       if (filterMode === 'assigned') {
-        // Show ALL `accepted` orders ready for pickup + this rider's `picked_up` orders
-        if (o.status === 'accepted') return true;
-        if (o.status === 'picked_up') {
+        // Pending assignments are shown exclusively in the "New Assignment" section above
+        if (pendingIds.has(o.id)) return false;
+
+        // Show ALL `ready` orders awaiting pickup + this rider's assigned `accepted`/`preparing`/`picked_up` orders
+        if (o.status === 'ready') return true;
+        if (
+          o.status === 'accepted' ||
+          o.status === 'preparing' ||
+          o.status === 'picked_up'
+        ) {
           if (isAdmin) return true;
-          if (!partner) return true;
+          if (!partner) return o.status === 'picked_up';
           return (
-            !o.deliveryPartnerId ||
             o.deliveryPartnerId === partner.id ||
-            o.rider?.phone === partner.phone
+            (o.status === 'picked_up' &&
+              (!o.deliveryPartnerId || o.rider?.phone === partner.phone))
           );
         }
         return false;
@@ -142,7 +353,7 @@ export const DeliveryPanelScreen: React.FC = () => {
       if (!partner) return true;
       return o.deliveryPartnerId === partner.id || o.rider?.phone === partner.phone;
     });
-  }, [orders, partner, isAdmin, filterMode]);
+  }, [orders, partner, isAdmin, filterMode, newAssignments]);
 
   const handleLogout = () => {
     void signOutAuth();
@@ -260,7 +471,49 @@ export const DeliveryPanelScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {partner && (
+              <div className="flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                    isOnline
+                      ? 'bg-[#F0FDF4] text-[#15803D] border-green-200'
+                      : 'bg-[#F5F7FA] text-[#6B7280] border-[#E8ECF0]'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      isOnline ? 'bg-[#15803D]' : 'bg-slate-400'
+                    }`}
+                  />
+                  {isOnline ? 'Online' : 'Offline'}
+                </span>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isOnline}
+                  aria-label="Toggle Online or Offline availability"
+                  disabled={isTogglingOnline}
+                  onClick={() => void handleToggleOnline()}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-semibold border inline-flex items-center gap-1.5 transition disabled:opacity-60 ${
+                    isOnline
+                      ? 'bg-[#15803D] hover:bg-[#166534] text-white border-[#15803D]'
+                      : 'bg-white hover:bg-[#F5F7FA] text-[#111827] border-[#E8ECF0]'
+                  }`}
+                >
+                  {isTogglingOnline && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isTogglingOnline
+                      ? 'Saving...'
+                      : isOnline
+                      ? 'Go Offline'
+                      : 'Go Online'}
+                  </span>
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={async () => {
@@ -314,6 +567,33 @@ export const DeliveryPanelScreen: React.FC = () => {
             Customer App →
           </Link>
         </div>
+
+        {onlineError && (
+          <p
+            role="alert"
+            className="mt-2.5 text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2"
+          >
+            {onlineError}
+          </p>
+        )}
+
+        {locationError && (
+          <p
+            role="status"
+            className="mt-2.5 text-[12px] font-medium text-[#92400E] bg-[#FFFBEB] border border-amber-200 rounded-xl px-3 py-2"
+          >
+            {locationError}
+          </p>
+        )}
+
+        {pushNotice && (
+          <p
+            role="status"
+            className="mt-2.5 text-[12px] font-medium text-[#6B7280] bg-[#F5F7FA] border border-[#E8ECF0] rounded-xl px-3 py-2"
+          >
+            {pushNotice}
+          </p>
+        )}
       </header>
 
       <div className="p-4 lg:p-6 space-y-4">
@@ -430,6 +710,120 @@ export const DeliveryPanelScreen: React.FC = () => {
           </a>
         </div>
 
+        {/* New Assignment Section (rider_response === 'pending') */}
+        {newAssignments.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-heading text-[15px] font-bold text-[#111827] flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-[#EA580C] animate-pulse" />
+                <span>New Assignment ({newAssignments.length})</span>
+              </h2>
+              <span className="text-[11px] font-semibold text-[#C2410C]">
+                Action required
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {newAssignments.map((order) => {
+                const isAccepting =
+                  respondingState?.orderId === order.id &&
+                  respondingState.action === 'accepted';
+                const isDeclining =
+                  respondingState?.orderId === order.id &&
+                  respondingState.action === 'declined';
+                const isBusy = isAccepting || isDeclining;
+                const rowError = assignmentErrors[order.id];
+
+                return (
+                  <div
+                    key={order.id}
+                    className="card-surface rounded-2xl p-4 border-[#EA580C] bg-[#FFF7ED]/35 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-heading text-[14px] font-bold text-[#111827]">
+                            {order.id}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] border border-orange-200">
+                            New Assignment
+                          </span>
+                          <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-white text-[#6B7280] border border-[#E8ECF0]">
+                            {order.status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6B7280] mt-1">
+                          Pickup: {order.storeName.en}
+                        </p>
+                      </div>
+                      <span className="font-heading text-[16px] font-bold text-[#111827] tabular-nums">
+                        ₹{order.total}
+                      </span>
+                    </div>
+
+                    <div className="bg-white rounded-xl border border-[#E8ECF0] p-3 space-y-1 text-[12px]">
+                      <p className="font-semibold text-[#111827]">
+                        {order.customerName} • {order.customerPhone}
+                      </p>
+                      <p className="text-[#6B7280] flex items-start gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#EA580C] shrink-0 mt-0.5" />
+                        <span>
+                          <strong className="text-[#111827]">
+                            {order.addressName || order.villageName.en}
+                          </strong>{' '}
+                          — {order.landmark}
+                        </span>
+                      </p>
+                      <p className="text-[#6B7280] pt-1 border-t border-[#E8ECF0]">
+                        {order.items.map((i) => `${i.name.en} ×${i.quantity}`).join(', ')}
+                      </p>
+                    </div>
+
+                    {rowError && (
+                      <p
+                        role="alert"
+                        className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2"
+                      >
+                        {rowError}
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAssignmentResponse(order.id, 'accepted')}
+                        className="py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        {isAccepting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4" />
+                        )}
+                        <span>{isAccepting ? 'Accepting...' : 'Accept'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAssignmentResponse(order.id, 'declined')}
+                        className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#FEF2F2] disabled:opacity-60 border border-[#FECACA] text-[#DC2626] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        {isDeclining ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="w-4 h-4" />
+                        )}
+                        <span>{isDeclining ? 'Declining...' : 'Decline'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {myOrders.length === 0 ? (
           <div className="card-surface rounded-2xl p-10 text-center space-y-1.5">
             <Package className="w-8 h-8 text-slate-300 mx-auto" />
@@ -439,7 +833,7 @@ export const DeliveryPanelScreen: React.FC = () => {
                 : 'No completed deliveries yet'}
             </p>
             <p className="text-[12px] text-[#6B7280]">
-              Orders accepted by ChahaChillum Cafe appear here live for pickup & delivery.
+              Orders marked Ready for Pickup by the cafe appear here live for pickup & delivery.
             </p>
           </div>
         ) : (
@@ -580,27 +974,33 @@ export const DeliveryPanelScreen: React.FC = () => {
 
                   {order.status !== 'delivered' && order.status !== 'cancelled' && (
                     <div className="space-y-2 pt-2 border-t border-[#E8ECF0]">
-                      <div className="grid grid-cols-2 gap-2">
+                      {order.status === 'ready' && order.rider_response === 'accepted' ? (
                         <button
                           type="button"
-                          disabled={order.status === 'picked_up'}
                           onClick={() => void deliveryPartnerUpdateStatus(order.id, 'picked_up')}
-                          className="py-2.5 px-3 rounded-xl bg-[#111827] hover:bg-slate-800 disabled:opacity-45 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#111827] hover:bg-slate-800 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
                         >
                           <Bike className="w-4 h-4" />
-                          <span>
-                            {order.status === 'picked_up' ? 'Picked Up ✓' : 'Mark Picked Up'}
-                          </span>
+                          <span>Mark Picked Up</span>
                         </button>
+                      ) : order.status === 'picked_up' ? (
                         <button
                           type="button"
                           onClick={() => openMandatoryRatingModal(order, 'delivered')}
-                          className="py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1 transition"
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           <span>Mark Delivered</span>
                         </button>
-                      </div>
+                      ) : (
+                        <div className="w-full py-2 px-3 rounded-xl bg-[#FFF7ED] border border-orange-200 text-[#C2410C] text-[11px] font-semibold text-center">
+                          {order.status === 'ready'
+                            ? order.rider_response === 'pending'
+                              ? 'Accept assignment above to pick up'
+                              : 'Waiting for rider to accept assignment'
+                            : 'Waiting for cafe to mark Ready for Pickup'}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => openMandatoryRatingModal(order, 'cancelled')}

@@ -5,6 +5,7 @@ import {
   CustomerRating,
   DeliveryPartner,
   Order,
+  OrderStageTimestamps,
   OrderStatus,
   PartnerRegistration,
   PartnerRegistrationStatus,
@@ -15,6 +16,7 @@ import {
   PromoCode,
   PromoDiscountType,
   PromoValidationResult,
+  RiderResponse,
   Store,
   UserAddress,
   UserProfile,
@@ -119,6 +121,10 @@ interface DbDeliveryPartnerRow {
   avg_rating: number | string;
   total_ratings: number;
   is_active: boolean;
+  is_online?: boolean | null;
+  last_lat?: number | null;
+  last_lng?: number | null;
+  last_location_at?: string | null;
   created_at?: string;
 }
 
@@ -204,10 +210,12 @@ interface DbOrderItemRow {
 
 export interface DbOrderRow {
   id: string;
+  user_id?: string | null;
   created_at: string;
   location_id: string;
   store_id?: string | null;
   delivery_partner_id?: string | null;
+  rider_response?: RiderResponse | null;
   village_name_en: string;
   village_name_hi: string;
   address_name?: string | null;
@@ -220,7 +228,7 @@ export interface DbOrderRow {
   payment_proof_url?: string | null;
   status?: string | null;
   stage?: string | null;
-  stage_timestamps?: Partial<Record<OrderStatus, string>> | null;
+  stage_timestamps?: OrderStageTimestamps | null;
   subtotal: number;
   delivery_fee: number;
   distance_km?: number | string | null;
@@ -234,6 +242,7 @@ export interface DbOrderRow {
   delivery_otp?: string | null;
   total: number;
   eta_range: string;
+  prep_time_minutes?: number | null;
   rider?: { id?: string; name?: string; phone?: string } | null;
   delivery_boy_rating?: number | null;
   delivery_boy_feedback?: string | null;
@@ -241,7 +250,9 @@ export interface DbOrderRow {
 }
 
 export function normalizeOrderStatus(raw?: string | null): OrderStatus {
-  if (raw === 'accepted' || raw === 'preparing' || raw === 'packed') return 'accepted';
+  if (raw === 'accepted') return 'accepted';
+  if (raw === 'preparing') return 'preparing';
+  if (raw === 'ready' || raw === 'packed') return 'ready';
   if (raw === 'picked_up' || raw === 'out_for_delivery') return 'picked_up';
   if (raw === 'delivered') return 'delivered';
   if (raw === 'cancelled') return 'cancelled';
@@ -376,6 +387,10 @@ function mapDeliveryPartnerRow(row: DbDeliveryPartnerRow): DeliveryPartner {
     avgRating: Number(row.avg_rating ?? 5.0),
     totalRatings: row.total_ratings ?? 0,
     isActive: row.is_active !== false,
+    is_online: Boolean(row.is_online),
+    last_lat: row.last_lat ?? null,
+    last_lng: row.last_lng ?? null,
+    last_location_at: row.last_location_at ?? null,
     createdAt: row.created_at,
   };
 }
@@ -455,6 +470,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
 
   return {
     id: row.id,
+    userId: row.user_id ?? null,
     createdAt: formattedTime,
     createdAtIso: row.created_at,
     storeId,
@@ -464,6 +480,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     },
     storePhone: matchedStore?.phone || row.order_items?.[0]?.store_phone || '7037313650',
     deliveryPartnerId: row.delivery_partner_id ?? null,
+    rider_response: row.rider_response ?? null,
     villageId: row.location_id || 'live_gps',
     villageName: {
       en: row.address_name?.trim() || row.village_name_en || 'Detected Live Location',
@@ -504,6 +521,7 @@ export function mapDbOrderRow(row: DbOrderRow, storeLookup?: Record<string, Stor
     deliveryOtp: row.delivery_otp ?? null,
     total: row.total,
     etaRange: row.eta_range || '20–25 mins',
+    prep_time_minutes: row.prep_time_minutes ?? null,
     rider:
       row.rider && row.rider.name
         ? {
@@ -712,12 +730,26 @@ export async function fetchActiveCafesFromSupabase(): Promise<Store[] | null> {
   return activeRows.map(mapCafeRow);
 }
 
+export type OrdersQueryScope =
+  | { mode: 'none' }
+  | { mode: 'customer'; userId: string }
+  | { mode: 'shop'; storeId: string }
+  | { mode: 'delivery'; deliveryPartnerId?: string | null }
+  | { mode: 'admin_all' };
+
 /**
- * Loads live role-scoped data strictly from Supabase tables (`locations`, `cafes`, `stores`,
- * `menu_items`, `orders`, `partner_registrations`, `profiles`, `delivery_partners`, `customers`, `app_settings`).
+ * Loads live role-scoped data strictly from Supabase tables.
+ * Customer views ONLY fetch catalog + orders filtered by `.eq('user_id', scope.userId)`.
+ * Admin-wide tables (`customers`, `profiles`, `partner_registrations`, all `orders`)
+ * are fetched ONLY when `scope.mode === 'admin_all'` (verified Admin on `/admin`).
  */
-export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
+export async function fetchCafeMvpData(
+  scope: OrdersQueryScope = { mode: 'none' }
+): Promise<CafeMvpBootstrap | null> {
   if (!supabase) return null;
+
+  const isStaffScope =
+    scope.mode === 'admin_all' || scope.mode === 'shop' || scope.mode === 'delivery';
 
   const [
     cafesFromTable,
@@ -726,7 +758,6 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
     dpRes,
     custRes,
     ratingRes,
-    orderRes,
     settingsRes,
     profilesRes,
     regsRes,
@@ -737,30 +768,50 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       .select('*')
       .order('created_at', { ascending: true }),
     supabase.from('menu_items').select('*').order('created_at', { ascending: true }),
-    supabase
-      .from('delivery_partners')
-      .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
-      .order('created_at', { ascending: true }),
-    supabase.from('customers').select('*').order('updated_at', { ascending: false }),
-    supabase
-      .from('customer_ratings')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(100),
-    supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .order('created_at', { ascending: false })
-      .limit(100),
+    isStaffScope
+      ? supabase
+          .from('delivery_partners')
+          .select(
+            'id, name, phone, avg_rating, total_ratings, is_active, is_online, last_lat, last_lng, last_location_at, created_at'
+          )
+          .order('created_at', { ascending: true })
+          .then(async (res) => {
+            if (
+              res.error &&
+              (res.error.message.toLowerCase().includes('is_online') ||
+                res.error.message.toLowerCase().includes('last_lat'))
+            ) {
+              return supabase!
+                .from('delivery_partners')
+                .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
+                .order('created_at', { ascending: true });
+            }
+            return res;
+          })
+      : Promise.resolve({ data: null, error: null }),
+    isStaffScope
+      ? supabase.from('customers').select('*').order('updated_at', { ascending: false })
+      : Promise.resolve({ data: null, error: null }),
+    scope.mode === 'admin_all'
+      ? supabase
+          .from('customer_ratings')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100)
+      : Promise.resolve({ data: null, error: null }),
     supabase.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
-    supabase
-      .from('profiles')
-      .select('id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('partner_registrations')
-      .select('*')
-      .order('created_at', { ascending: false }),
+    scope.mode === 'admin_all'
+      ? supabase
+          .from('profiles')
+          .select('id, email, full_name, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: null, error: null }),
+    scope.mode === 'admin_all'
+      ? supabase
+          .from('partner_registrations')
+          .select('*')
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: null, error: null }),
   ]);
 
   // If `menu_items` hasn't been created yet on Supabase, query live `products` table instead
@@ -781,10 +832,12 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
     }
   }
 
-  // If `profiles` table hasn't been created yet, query live `user_profiles` table instead
+  // If `profiles` table hasn't been created yet (Admin only), query live `user_profiles` table instead
   let dbProfilesRaw: DbUserProfileRow[] | null =
-    !profilesRes.error && profilesRes.data ? (profilesRes.data as DbUserProfileRow[]) : null;
-  if (profilesRes.error) {
+    scope.mode === 'admin_all' && !profilesRes.error && profilesRes.data
+      ? (profilesRes.data as DbUserProfileRow[])
+      : null;
+  if (scope.mode === 'admin_all' && profilesRes.error) {
     const legacyProfilesRes = await supabase
       .from('user_profiles')
       .select('id, email, phone, role, store_id, delivery_partner_id, cod_enabled, free_delivery_enabled, created_at')
@@ -841,6 +894,9 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
     if (s.cafeId) storeLookup[s.cafeId] = s;
   });
 
+  // Strictly scoped orders query (never fetches all orders for customers or logged-out users)
+  const scopedOrders = await fetchOrdersFromSupabase(scope, storeLookup);
+
   const settingsRow = !settingsRes.error && settingsRes.data
     ? (settingsRes.data as DbAppSettingsRow)
     : null;
@@ -860,10 +916,7 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
       !ratingRes.error && ratingRes.data
         ? (ratingRes.data as DbCustomerRatingRow[]).map(mapCustomerRatingRow)
         : null,
-    orders:
-      !orderRes.error && orderRes.data
-        ? (orderRes.data as DbOrderRow[]).map((r) => mapDbOrderRow(r, storeLookup))
-        : null,
+    orders: scopedOrders,
     appSettings: settingsRow
       ? {
           freeDeliveryEnabled: Boolean(settingsRow.free_delivery_enabled),
@@ -881,29 +934,70 @@ export async function fetchCafeMvpData(): Promise<CafeMvpBootstrap | null> {
   };
 }
 
+/**
+ * Fetches orders strictly filtered by the caller's authorized scope:
+ * - `none`: returns `[]` without querying `public.orders`
+ * - `customer`: `.eq('user_id', scope.userId)` ONLY
+ * - `shop`: `.eq('store_id', scope.storeId)` ONLY
+ * - `delivery`: assigned to partner OR unassigned `accepted` orders ready for pickup
+ * - `admin_all`: all orders (ONLY invoked by verified Admin on `/admin` or ops panels)
+ */
 export async function fetchOrdersFromSupabase(
+  scope: OrdersQueryScope,
   storeLookup?: Record<string, Store>
 ): Promise<Order[] | null> {
   if (!supabase) return null;
-  const { data, error } = await supabase
+  if (scope.mode === 'none') return [];
+
+  let query = supabase
     .from('orders')
     .select('*, order_items(*)')
-    .order('created_at', { ascending: false })
-    .limit(100);
+    .order('created_at', { ascending: false });
+
+  if (scope.mode === 'customer') {
+    if (!scope.userId) return [];
+    query = query.eq('user_id', scope.userId).limit(50);
+  } else if (scope.mode === 'shop') {
+    if (!scope.storeId) return [];
+    query = query.eq('store_id', scope.storeId).limit(100);
+  } else if (scope.mode === 'delivery') {
+    if (!scope.deliveryPartnerId) return [];
+    query = query
+      .or(
+        `delivery_partner_id.eq.${scope.deliveryPartnerId},and(status.eq.accepted,delivery_partner_id.is.null)`
+      )
+      .limit(100);
+  } else {
+    // `admin_all`
+    query = query.limit(100);
+  }
+
+  const { data, error } = await query;
   if (error) return null;
   return ((data ?? []) as DbOrderRow[]).map((r) => mapDbOrderRow(r, storeLookup));
 }
 
 export async function fetchOrderByIdFromSupabase(
   orderId: string,
+  scope: OrdersQueryScope,
   storeLookup?: Record<string, Store>
 ): Promise<Order | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
+  if (!supabase || scope.mode === 'none') return null;
+
+  let query = supabase
     .from('orders')
     .select('*, order_items(*)')
-    .eq('id', orderId)
-    .maybeSingle();
+    .eq('id', orderId);
+
+  if (scope.mode === 'customer') {
+    if (!scope.userId) return null;
+    query = query.eq('user_id', scope.userId);
+  } else if (scope.mode === 'shop') {
+    if (!scope.storeId) return null;
+    query = query.eq('store_id', scope.storeId);
+  }
+
+  const { data, error } = await query.maybeSingle();
   if (error || !data) return null;
   return mapDbOrderRow(data as DbOrderRow, storeLookup);
 }
@@ -1297,7 +1391,7 @@ export async function fetchDeliveryPartnerTodaySummary(params: {
 }
 
 /**
- * Delivery Partner claims an `accepted` order as `picked_up` or marks it `delivered` / `cancelled`.
+ * Delivery Partner claims a `ready` order as `picked_up` or marks it `delivered` / `cancelled`.
  */
 export async function deliveryPartnerUpdateOrderInSupabase(
   orderId: string,
@@ -1323,17 +1417,57 @@ export async function deliveryPartnerUpdateOrderInSupabase(
   return { ok: true, deliveryPartnerId: res?.delivery_partner_id ?? null };
 }
 
+export async function riderRespondToAssignmentInSupabase(
+  orderId: string,
+  response: 'accepted' | 'declined'
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+
+  const { error } = await supabase.rpc('rider_respond_to_assignment', {
+    p_order_id: orderId,
+    p_response: response,
+  });
+
+  if (!error) {
+    return { ok: true };
+  }
+
+  // Direct fallback if RPC hasn't been installed yet
+  const patch =
+    response === 'accepted'
+      ? { rider_response: 'accepted' as RiderResponse }
+      : {
+          rider_response: 'declined' as RiderResponse,
+          delivery_partner_id: null,
+          rider: {},
+        };
+
+  const fallback = await supabase
+    .from('orders')
+    .update(patch)
+    .eq('id', orderId)
+    .select('id')
+    .maybeSingle();
+
+  if (fallback.error || !fallback.data) {
+    return { ok: false, errorMessage: error.message || fallback.error?.message };
+  }
+  return { ok: true };
+}
+
 export async function updateOrderInSupabase(
   orderId: string,
   patch: {
     status?: OrderStatus;
     stage?: OrderStatus;
-    stage_timestamps?: Partial<Record<OrderStatus, string>>;
+    stage_timestamps?: OrderStageTimestamps;
     store_id?: string;
     delivery_partner_id?: string | null;
+    rider_response?: RiderResponse | null;
     rider?: { id?: string; name: string; phone: string } | Record<string, never>;
     payment_status?: PaymentStatus;
     upi_ref?: string | null;
+    prep_time_minutes?: number | null;
   }
 ): Promise<{ ok: boolean; errorMessage?: string }> {
   if (!supabase) return { ok: false };
@@ -1692,13 +1826,125 @@ export async function upsertDeliveryPartnerInSupabase(
   const { data, error } = await supabase
     .from('delivery_partners')
     .upsert(payload, { onConflict: 'phone' })
-    .select('id, name, phone, avg_rating, total_ratings, is_active, created_at')
+    .select('id, name, phone, avg_rating, total_ratings, is_active, is_online, created_at')
     .maybeSingle();
 
   if (error) return { ok: false, errorMessage: error.message };
   return {
     ok: true,
     data: data ? mapDeliveryPartnerRow(data as DbDeliveryPartnerRow) : undefined,
+  };
+}
+
+export async function fetchDeliveryPartnerOnlineStatus(
+  partnerId: string
+): Promise<{ ok: boolean; isOnline?: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+  const { data, error } = await supabase
+    .from('delivery_partners')
+    .select('is_online')
+    .eq('id', partnerId)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, errorMessage: error.message };
+  }
+  return {
+    ok: true,
+    isOnline: Boolean((data as { is_online?: boolean | null } | null)?.is_online),
+  };
+}
+
+export async function setDeliveryPartnerOnlineStatusInSupabase(
+  partnerId: string,
+  isOnline: boolean
+): Promise<{ ok: boolean; isOnline?: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+
+  const { data, error } = await supabase.rpc('set_my_delivery_online_status', {
+    p_is_online: isOnline,
+    p_partner_id: partnerId,
+  });
+
+  if (!error) {
+    const res = data as { is_online?: boolean } | null;
+    return { ok: true, isOnline: res?.is_online ?? isOnline };
+  }
+
+  // Direct fallback if the RPC hasn't been installed yet (e.g., admin session)
+  const fallback = await supabase
+    .from('delivery_partners')
+    .update({ is_online: isOnline })
+    .eq('id', partnerId)
+    .select('is_online')
+    .maybeSingle();
+
+  if (fallback.error) {
+    return { ok: false, errorMessage: error.message || fallback.error.message };
+  }
+  if (!fallback.data) {
+    return { ok: false, errorMessage: error.message || 'Could not update availability.' };
+  }
+  return {
+    ok: true,
+    isOnline: Boolean((fallback.data as { is_online?: boolean | null }).is_online),
+  };
+}
+
+export interface RiderLocationSnapshot {
+  last_lat: number;
+  last_lng: number;
+  last_location_at: string;
+}
+
+export async function updateDeliveryPartnerLocationInSupabase(
+  partnerId: string,
+  lat: number,
+  lng: number
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (!supabase) return { ok: false, errorMessage: 'Supabase is not configured.' };
+  const { error } = await supabase.rpc('update_my_delivery_location', {
+    p_lat: lat,
+    p_lng: lng,
+    p_partner_id: partnerId,
+  });
+  if (!error) return { ok: true };
+
+  const fallback = await supabase
+    .from('delivery_partners')
+    .update({
+      last_lat: lat,
+      last_lng: lng,
+      last_location_at: new Date().toISOString(),
+    })
+    .eq('id', partnerId);
+
+  if (fallback.error) {
+    return { ok: false, errorMessage: error.message || fallback.error.message };
+  }
+  return { ok: true };
+}
+
+export async function fetchOrderRiderLocation(
+  orderId: string
+): Promise<RiderLocationSnapshot | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('get_order_rider_location', {
+    p_order_id: orderId,
+  });
+  if (error || !data) return null;
+  const row = data as Partial<RiderLocationSnapshot>;
+  if (
+    typeof row.last_lat !== 'number' ||
+    typeof row.last_lng !== 'number' ||
+    typeof row.last_location_at !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    last_lat: row.last_lat,
+    last_lng: row.last_lng,
+    last_location_at: row.last_location_at,
   };
 }
 
@@ -2241,6 +2487,25 @@ export async function fetchUniqueOrderCustomersFromSupabase(): Promise<{
 }> {
   if (!supabase) {
     return { ok: false, customers: [], errorMessage: 'Supabase is not connected.' };
+  }
+
+  // Strictly verify Admin identity before allowing an all-orders customer scan
+  const { data: sessionData } = await supabase.auth.getUser();
+  const caller = sessionData?.user;
+  if (!caller) {
+    return { ok: false, customers: [], errorMessage: 'Admin sign-in required.' };
+  }
+  let isAdminUser = isPrimaryAdminEmail(caller.email);
+  if (!isAdminUser) {
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', caller.id)
+      .maybeSingle();
+    isAdminUser = (prof as { role?: string } | null)?.role === 'admin';
+  }
+  if (!isAdminUser) {
+    return { ok: false, customers: [], errorMessage: 'Admin privileges required.' };
   }
 
   const [ordersRes, pushSubsRes] = await Promise.all([

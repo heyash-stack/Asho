@@ -47,7 +47,9 @@ const STATUS_META: {
   cls: string;
 }[] = [
   { id: 'pending', label: 'Pending', nextLabel: 'Accept Order', nextStatus: 'accepted', cls: 'bg-[#FFF7ED] text-[#C2410C]' },
-  { id: 'accepted', label: 'Accepted', nextLabel: 'Mark Picked Up', nextStatus: 'picked_up', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'accepted', label: 'Accepted', nextLabel: 'Mark Preparing', nextStatus: 'preparing', cls: 'bg-blue-50 text-blue-700' },
+  { id: 'preparing', label: 'Preparing', nextLabel: 'Mark Ready for Pickup', nextStatus: 'ready', cls: 'bg-amber-50 text-amber-700' },
+  { id: 'ready', label: 'Ready', nextLabel: 'Mark Picked Up', nextStatus: 'picked_up', cls: 'bg-teal-50 text-teal-700' },
   { id: 'picked_up', label: 'Picked Up', nextLabel: 'Mark Delivered', nextStatus: 'delivered', cls: 'bg-indigo-50 text-indigo-700' },
   { id: 'delivered', label: 'Delivered', cls: 'bg-[#F0FDF4] text-[#15803D]' },
   { id: 'cancelled', label: 'Cancelled', cls: 'bg-[#FEF2F2] text-[#991B1B]' },
@@ -108,6 +110,45 @@ export const ShopPanelScreen: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
+
+  const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
+  const [prepTimeInput, setPrepTimeInput] = useState<string>('15');
+  const [prepTimeError, setPrepTimeError] = useState<string>('');
+  const [isAcceptingOrder, setIsAcceptingOrder] = useState<boolean>(false);
+
+  const openAcceptPrompt = (orderId: string) => {
+    setAcceptingOrderId(orderId);
+    setPrepTimeInput('15');
+    setPrepTimeError('');
+  };
+
+  const handleConfirmAcceptOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!acceptingOrderId || isAcceptingOrder) return;
+
+    const raw = prepTimeInput.trim();
+    if (!/^\d+$/.test(raw)) {
+      setPrepTimeError('Enter a whole number between 1 and 120 minutes.');
+      return;
+    }
+    const mins = Number(raw);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 120) {
+      setPrepTimeError('Prep time must be a whole number from 1 to 120 minutes.');
+      return;
+    }
+
+    setPrepTimeError('');
+    setIsAcceptingOrder(true);
+    try {
+      await updateOrderStatus(acceptingOrderId, 'accepted', { prepTimeMinutes: mins });
+      if (latestIncomingOrder?.id === acceptingOrderId) {
+        dismissIncomingOrder();
+      }
+      setAcceptingOrderId(null);
+    } finally {
+      setIsAcceptingOrder(false);
+    }
+  };
 
   const isAdmin =
     isPrimaryAdminEmail(authUser?.email) || userProfile?.role === 'admin';
@@ -477,8 +518,8 @@ export const ShopPanelScreen: React.FC = () => {
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
         onAcceptOrder={(orderId) => {
-          void updateOrderStatus(orderId, 'accepted');
           dismissIncomingOrder();
+          openAcceptPrompt(orderId);
         }}
         onViewPendingOrders={() => {
           setTab('orders');
@@ -496,6 +537,8 @@ export const ShopPanelScreen: React.FC = () => {
                   { id: 'active', label: 'Active' },
                   { id: 'pending', label: 'Pending' },
                   { id: 'accepted', label: 'Accepted' },
+                  { id: 'preparing', label: 'Preparing' },
+                  { id: 'ready', label: 'Ready' },
                   { id: 'picked_up', label: 'Picked Up' },
                   { id: 'delivered', label: 'Delivered' },
                   { id: 'all', label: 'All Orders' },
@@ -564,6 +607,11 @@ export const ShopPanelScreen: React.FC = () => {
                             <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${flow.cls}`}>
                               {flow.label}
                             </span>
+                            {order.prep_time_minutes != null && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                                Prep: {order.prep_time_minutes} min
+                              </span>
+                            )}
                             {isDefaulter && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] inline-flex items-center gap-0.5">
                                 <AlertTriangle className="w-2.5 h-2.5" />
@@ -679,7 +727,13 @@ export const ShopPanelScreen: React.FC = () => {
                           {flow.nextStatus && (
                             <button
                               type="button"
-                              onClick={() => void updateOrderStatus(order.id, flow.nextStatus!)}
+                              onClick={() => {
+                                if (flow.nextStatus === 'accepted') {
+                                  openAcceptPrompt(order.id);
+                                } else {
+                                  void updateOrderStatus(order.id, flow.nextStatus!);
+                                }
+                              }}
                               className="flex-1 py-2.5 px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
                             >
                               <CheckCircle2 className="w-4 h-4" />
@@ -978,14 +1032,100 @@ export const ShopPanelScreen: React.FC = () => {
         manageAudio={false}
         onToggleSound={handleToggleSound}
         onAccept={(orderId) => {
-          void updateOrderStatus(orderId, 'accepted');
           dismissIncomingOrder();
+          openAcceptPrompt(orderId);
         }}
         onViewOnly={() => {
           dismissIncomingOrder();
           setTab('orders');
         }}
       />
+
+      {/* Accept Order Preparation Time Prompt */}
+      {acceptingOrderId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/55 backdrop-blur-[2px] p-4">
+          <form
+            noValidate
+            onSubmit={(e) => void handleConfirmAcceptOrder(e)}
+            className="w-full max-w-[340px] bg-white rounded-2xl shadow-xl border border-[#E8ECF0] overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#E8ECF0] flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#15803D]">
+                  Accept Order
+                </p>
+                <h2 className="font-heading text-[16px] font-bold text-[#111827]">
+                  {acceptingOrderId}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setAcceptingOrderId(null)}
+                className="w-8 h-8 rounded-full bg-[#F5F7FA] hover:bg-slate-200 text-[#111827] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <div>
+                <label
+                  htmlFor="prep-time-input"
+                  className="block text-[12px] font-semibold text-[#111827] mb-1.5"
+                >
+                  Preparation Time (minutes) *
+                </label>
+                <input
+                  id="prep-time-input"
+                  type="number"
+                  min={1}
+                  max={120}
+                  step={1}
+                  autoFocus
+                  value={prepTimeInput}
+                  onChange={(e) => {
+                    setPrepTimeInput(e.target.value);
+                    if (prepTimeError) setPrepTimeError('');
+                  }}
+                  placeholder="15"
+                  className="w-full rounded-xl border border-[#E8ECF0] bg-white px-3.5 py-2.5 text-[15px] font-semibold text-[#111827] tabular-nums focus:outline-none focus:border-[#15803D]"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Enter a whole number between 1 and 120 minutes.
+                </p>
+              </div>
+
+              {prepTimeError && (
+                <p
+                  role="alert"
+                  className="text-[12px] font-medium text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2"
+                >
+                  {prepTimeError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setAcceptingOrderId(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-[#E8ECF0] hover:bg-[#F5F7FA] text-[#111827] text-[13px] font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAcceptingOrder}
+                  className="flex-1 py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  {isAcceptingOrder && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Confirm</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

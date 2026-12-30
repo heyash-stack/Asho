@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { sanitizePhone } from './sanitize';
 
-export type PushSubscriberRole = 'admin' | 'cafe_owner' | 'customer';
+export type PushSubscriberRole = 'admin' | 'cafe_owner' | 'customer' | 'rider';
 
 const VAPID_PUBLIC_KEY = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
 
@@ -73,6 +73,7 @@ export async function subscribeToPushNotifications(params: {
   role: PushSubscriberRole;
   phone?: string | null;
   storeId?: string | null;
+  deliveryPartnerId?: string | null;
 }): Promise<{ ok: boolean; permission?: NotificationPermission; errorMessage?: string }> {
   if (!isPushSupported()) {
     return {
@@ -140,12 +141,24 @@ export async function subscribeToPushNotifications(params: {
 
     const cleanPhone = params.phone ? sanitizePhone(params.phone) : '';
 
-    const { error } = await supabase.rpc('upsert_push_subscription', {
+    let { error } = await supabase.rpc('upsert_push_subscription', {
       p_subscription: subJson,
       p_phone: cleanPhone.length === 10 ? cleanPhone : null,
       p_role: params.role,
       p_store_id: params.storeId ?? null,
+      p_delivery_partner_id: params.deliveryPartnerId ?? null,
     });
+
+    // Safe fallback if the 5-param RPC migration hasn't been run yet
+    if (error && error.message.toLowerCase().includes('p_delivery_partner_id')) {
+      const legacy = await supabase.rpc('upsert_push_subscription', {
+        p_subscription: subJson,
+        p_phone: cleanPhone.length === 10 ? cleanPhone : null,
+        p_role: params.role,
+        p_store_id: params.storeId ?? null,
+      });
+      error = legacy.error;
+    }
 
     if (error) {
       return {
